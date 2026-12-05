@@ -147,10 +147,20 @@ jobs:
             echo "HTTP ${code} $1 ${2%%\?*}"; cat "${resp}"; echo
             case "${code}" in 2*) return 0 ;; *) return 1 ;; esac
           }
-          call POST "${api}/releases" -H "Content-Type: application/json" \
-            -d "$(printf '{"tag_name":"%s","name":"%s","body":"Release %s. Check the files with SHA256SUMS."}' "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}")"
-          id=$(sed -n 's/^{"id":\([0-9]*\).*/\1/p' "${resp}")
-          test -n "${id}" || { echo "no release id in the response"; exit 1; }
+          json() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print($1)" "${resp}"; }
+          # A re-run must work: reuse the release of this tag if it exists, and replace its files.
+          if call GET "${api}/releases/tags/${GITHUB_REF_NAME}"; then
+            echo "release exists, reusing it"
+          else
+            call POST "${api}/releases" -H "Content-Type: application/json" \
+              -d "$(printf '{"tag_name":"%s","name":"%s","body":"Release %s. Check the files with SHA256SUMS."}' "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}")"
+          fi
+          id=$(json 'd["id"]')
           for f in release/*; do
-            call POST "${api}/releases/${id}/assets?name=$(basename "${f}")" -F "attachment=@${f}"
+            name=$(basename "${f}")
+            call GET "${api}/releases/${id}/assets"
+            for old in $(json '" ".join(str(a["id"]) for a in d if a["name"] == "'"${name}"'")'); do
+              call DELETE "${api}/releases/${id}/assets/${old}"
+            done
+            call POST "${api}/releases/${id}/assets?name=${name}" -F "attachment=@${f}"
           done
