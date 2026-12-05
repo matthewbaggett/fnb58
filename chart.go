@@ -1,0 +1,314 @@
+package main
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+	"sort"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/widget"
+)
+
+// hover is shared by the charts, so one crosshair spans both.
+type hover struct {
+	on     bool
+	t      float64 // unix seconds
+	update func()
+}
+
+// series picks one quantity out of a bucket.
+type series struct {
+	name, unit string
+	avg        func(GBucket) float64
+	lo, hi     func(GBucket) float64
+	zeroBased  bool
+	decimals   int
+	color      color.Color
+}
+
+var (
+	seriesCurrent = series{"Current", "mA",
+		func(b GBucket) float64 { return b.AvgMA }, func(b GBucket) float64 { return b.MinMA }, func(b GBucket) float64 { return b.MaxMA },
+		true, 0, colAccent}
+	seriesVoltage = series{"Voltage", "V",
+		func(b GBucket) float64 { return b.AvgV }, func(b GBucket) float64 { return b.MinV }, func(b GBucket) float64 { return b.MaxV },
+		false, 3, color.NRGBA{0xc9, 0xd1, 0xe0, 0xff}}
+)
+
+// chart draws one series over time, with a min/max band, a grid, local-time labels, event markers
+// and a hover read-out.
+type chart struct {
+	widget.BaseWidget
+	s        series
+	data     []GBucket
+	bucket   float64 // seconds
+	from, to float64 // unix seconds
+	events   []Event
+	hv       *hover
+	height   float32
+	showEv   bool
+}
+
+func newChart(s series, hv *hover, height float32, showEvents bool) *chart {
+	c := &chart{s: s, hv: hv, height: height, showEv: showEvents}
+	c.ExtendBaseWidget(c)
+	return c
+}
+
+func (c *chart) set(data []GBucket, bucket, from, to float64, ev []Event) {
+	c.data, c.bucket, c.from, c.to, c.events = data, bucket, from, to, ev
+	c.Refresh()
+}
+
+func (c *chart) CreateRenderer() fyne.WidgetRenderer {
+	r := &chartRenderer{c: c}
+	r.Refresh()
+	return r
+}
+
+// desktop.Hoverable
+func (c *chart) MouseIn(*desktop.MouseEvent) {}
+func (c *chart) MouseMoved(e *desktop.MouseEvent) {
+	w := float64(c.Size().Width)
+	plotW := w - chartL - chartR
+	if plotW <= 0 || c.to <= c.from {
+		return
+	}
+	x := float64(e.Position.X) - chartL
+	if x < 0 || x > plotW {
+		c.hv.on = false
+	} else {
+		c.hv.on, c.hv.t = true, c.from+x/plotW*(c.to-c.from)
+	}
+	c.hv.update()
+}
+func (c *chart) MouseOut() { c.hv.on = false; c.hv.update() }
+
+const (
+	chartL, chartR, chartT, chartB = 62, 14, 10, 24
+)
+
+type chartRenderer struct {
+	c    *chart
+	objs []fyne.CanvasObject
+	size fyne.Size
+}
+
+func (r *chartRenderer) MinSize() fyne.Size           { return fyne.NewSize(240, r.c.height) }
+func (r *chartRenderer) Objects() []fyne.CanvasObject { return r.objs }
+func (r *chartRenderer) Destroy()                     {}
+func (r *chartRenderer) Layout(s fyne.Size)           { r.size = s; r.build() }
+func (r *chartRenderer) Refresh()                     { r.build(); canvasRefresh(r.c) }
+
+func canvasRefresh(c *chart) { canvas.Refresh(c) }
+
+// niceStep returns a round tick step for a range split into about n parts.
+func niceStep(rng float64, n int) float64 {
+	if rng <= 0 {
+		return 1
+	}
+	raw := rng / float64(n)
+	p := math.Pow(10, math.Floor(math.Log10(raw)))
+	for _, m := range []float64{1, 2, 2.5, 5, 10} {
+		if raw <= m*p {
+			return m * p
+		}
+	}
+	return 10 * p
+}
+
+var timeSteps = []float64{1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200}
+
+func (r *chartRenderer) build() {
+	c := r.c
+	r.objs = r.objs[:0]
+	w, h := float64(r.size.Width), float64(r.size.Height)
+	if w < chartL+chartR+10 || h < chartT+chartB+10 {
+		return
+	}
+	px0, px1 := float64(chartL), w-chartR
+	py0, py1 := float64(chartT), h-chartB
+	add := func(o fyne.CanvasObject) { r.objs = append(r.objs, o) }
+	line := func(x1, y1, x2, y2 float64, col color.Color, width float32) {
+		l := canvas.NewLine(col)
+		l.StrokeWidth = width
+		l.Position1 = fyne.NewPos(float32(x1), float32(y1))
+		l.Position2 = fyne.NewPos(float32(x2), float32(y2))
+		add(l)
+	}
+	text := func(s string, x, y float64, col color.Color, size float32, al fyne.TextAlign) {
+		t := canvas.NewText(s, col)
+		t.TextSize, t.Alignment = size, al
+		t.TextStyle = fyne.TextStyle{Monospace: true}
+		sz := t.MinSize()
+		switch al {
+		case fyne.TextAlignTrailing:
+			x -= float64(sz.Width)
+		case fyne.TextAlignCenter:
+			x -= float64(sz.Width) / 2
+		}
+		t.Move(fyne.NewPos(float32(x), float32(y-float64(sz.Height)/2)))
+		add(t)
+	}
+
+	// Panel background.
+	bg := canvas.NewRectangle(colSurface)
+	bg.CornerRadius = 12
+	bg.Resize(r.size)
+	add(bg)
+
+	// Value range.
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, b := range c.data {
+		lo, hi = math.Min(lo, c.s.lo(b)), math.Max(hi, c.s.hi(b))
+	}
+	if math.IsInf(lo, 1) {
+		lo, hi = 0, 1
+	}
+	if c.s.zeroBased {
+		lo = 0
+		hi = math.Max(hi*1.08, 10)
+	} else {
+		pad := math.Max((hi-lo)*0.15, 0.02)
+		lo, hi = lo-pad, hi+pad
+	}
+	step := niceStep(hi-lo, 4)
+	lo, hi = math.Floor(lo/step)*step, math.Ceil(hi/step)*step
+	if hi <= lo {
+		hi = lo + step
+	}
+	yOf := func(v float64) float64 { return py1 - (v-lo)/(hi-lo)*(py1-py0) }
+	span := c.to - c.from
+	if span <= 0 {
+		span = 1
+	}
+	xOf := func(t float64) float64 { return px0 + (t-c.from)/span*(px1-px0) }
+
+	// Horizontal grid and y labels.
+	for v := lo; v <= hi+step/2; v += step {
+		y := yOf(v)
+		line(px0, y, px1, y, colGrid, 1)
+		text(fmt.Sprintf("%.*f", c.s.decimals, v), px0-8, y, colMuted, 11, fyne.TextAlignTrailing)
+	}
+	text(c.s.unit, 10, py1+13, colMuted, 11, fyne.TextAlignLeading)
+
+	// Vertical grid and time labels in local time.
+	ts := timeSteps[len(timeSteps)-1]
+	for _, s := range timeSteps {
+		if span/s <= 7 {
+			ts = s
+			break
+		}
+	}
+	_, off := time.Unix(int64(c.from), 0).Zone()
+	first := math.Ceil((c.from+float64(off))/ts)*ts - float64(off)
+	layout := "15:04:05"
+	if ts >= 60 {
+		layout = "15:04"
+	}
+	for t := first; t <= c.to; t += ts {
+		x := xOf(t)
+		line(x, py0, x, py1, colGrid, 1)
+		text(time.Unix(int64(t), 0).Format(layout), x, py1+13, colMuted, 11, fyne.TextAlignCenter)
+	}
+
+	// Min/max band and the average line. A gap larger than three buckets breaks the line.
+	bw := math.Max(c.bucket/span*(px1-px0), 1)
+	band := color.NRGBA{}
+	if cc, ok := c.s.color.(color.NRGBA); ok {
+		band = cc
+		band.A = 0x30
+	}
+	var prevX, prevY, prevT float64
+	havePrev := false
+	for _, b := range c.data {
+		x := xOf(b.T)
+		if x+bw < px0 || x > px1 {
+			continue
+		}
+		yh, yl := yOf(c.s.hi(b)), yOf(c.s.lo(b))
+		rect := canvas.NewRectangle(band)
+		rect.Move(fyne.NewPos(float32(math.Max(x, px0)), float32(yh)))
+		rect.Resize(fyne.NewSize(float32(math.Min(bw, px1-math.Max(x, px0))), float32(math.Max(yl-yh, 1))))
+		add(rect)
+	}
+	for _, b := range c.data {
+		x := xOf(b.T) + bw/2
+		if x < px0 || x > px1 {
+			continue
+		}
+		y := yOf(c.s.avg(b))
+		if havePrev && b.T-prevT <= c.bucket*3 {
+			line(prevX, prevY, x, y, c.s.color, 1.8)
+		}
+		prevX, prevY, prevT, havePrev = x, y, b.T, true
+	}
+	if len(c.data) == 0 {
+		text("no samples in this range", (px0+px1)/2, (py0+py1)/2, colMuted, 13, fyne.TextAlignCenter)
+	}
+
+	// Event markers.
+	if c.showEv {
+		for i, e := range c.events {
+			x := xOf(e.T)
+			if x < px0 || x > px1 {
+				continue
+			}
+			col := color.Color(colMuted)
+			label := fmt.Sprintf("%s %.0f→%.0f", e.Kind, e.FromMA, e.ToMA)
+			if e.Kind == "mark" {
+				col, label = colAccent, "mark: "+e.Note
+			}
+			line(x, py0, x, py1, col, 1)
+			text(label, math.Min(x+4, px1-float64(len(label))*6.6), py0+8+float64(i%3)*13, col, 11, fyne.TextAlignLeading)
+		}
+	}
+
+	// Hover crosshair and read-out.
+	if c.hv.on && c.hv.t >= c.from && c.hv.t <= c.to {
+		x := xOf(c.hv.t)
+		line(x, py0, x, py1, colText, 1)
+		if i := nearest(c.data, c.hv.t); i >= 0 {
+			b := c.data[i]
+			y := yOf(c.s.avg(b))
+			dot := canvas.NewCircle(c.s.color)
+			dot.Move(fyne.NewPos(float32(x-4), float32(y-4)))
+			dot.Resize(fyne.NewSize(8, 8))
+			add(dot)
+			s := fmt.Sprintf("%s  %.*f %s  (%.*f..%.*f)", time.Unix(int64(c.hv.t), 0).Format("15:04:05.0"),
+				c.s.decimals, c.s.avg(b), c.s.unit, c.s.decimals, c.s.lo(b), c.s.decimals, c.s.hi(b))
+			tw := float64(len(s))*6.8 + 16
+			tx := x + 12
+			if tx+tw > px1 {
+				tx = x - 12 - tw
+			}
+			tip := canvas.NewRectangle(colRaised)
+			tip.StrokeColor, tip.StrokeWidth, tip.CornerRadius = colBorder, 1, 6
+			tip.Move(fyne.NewPos(float32(tx), float32(py0+4)))
+			tip.Resize(fyne.NewSize(float32(tw), 22))
+			add(tip)
+			text(s, tx+8, py0+15, colText, 11, fyne.TextAlignLeading)
+		}
+	}
+}
+
+// nearest finds the bucket whose time is closest to t.
+func nearest(d []GBucket, t float64) int {
+	if len(d) == 0 {
+		return -1
+	}
+	i := sort.Search(len(d), func(i int) bool { return d[i].T >= t })
+	switch {
+	case i == 0:
+		return 0
+	case i == len(d):
+		return len(d) - 1
+	case t-d[i-1].T < d[i].T-t:
+		return i - 1
+	}
+	return i
+}
