@@ -140,14 +140,17 @@ jobs:
         run: |
           set -euo pipefail
           api="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
-          body=$(printf 'Release %s. Check the files with SHA256SUMS.' "${GITHUB_REF_NAME}")
-          id=$(curl -fsS -X POST "${api}/releases" \
-            -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
-            -d "$(printf '{"tag_name":"%s","name":"%s","body":"%s"}' "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}" "${body}")" \
-            | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n1)
-          test -n "${id}"
+          resp="$(mktemp)"
+          # Show the HTTP status and the body, so a refusal is visible in the log.
+          call() { # method url [curl args...]
+            local code; code=$(curl -sS -o "${resp}" -w '%{http_code}' -X "$1" "$2" -H "Authorization: token ${TOKEN}" "${@:3}") || return 1
+            echo "HTTP ${code} $1 ${2%%\?*}"; cat "${resp}"; echo
+            case "${code}" in 2*) return 0 ;; *) return 1 ;; esac
+          }
+          call POST "${api}/releases" -H "Content-Type: application/json" \
+            -d "$(printf '{"tag_name":"%s","name":"%s","body":"Release %s. Check the files with SHA256SUMS."}' "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}")"
+          id=$(sed -n 's/^{"id":\([0-9]*\).*/\1/p' "${resp}")
+          test -n "${id}" || { echo "no release id in the response"; exit 1; }
           for f in release/*; do
-            echo "upload ${f}"
-            curl -fsS -X POST "${api}/releases/${id}/assets?name=$(basename "${f}")" \
-              -H "Authorization: token ${TOKEN}" -F "attachment=@${f}" >/dev/null
+            call POST "${api}/releases/${id}/assets?name=$(basename "${f}")" -F "attachment=@${f}"
           done
