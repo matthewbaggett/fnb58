@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev
+          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - name: Test
         run: go test ./...
       - name: Package
@@ -63,7 +63,7 @@ jobs:
           set -euo pipefail
           SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev
+          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - run: ./scripts/package.sh linux arm64 "${GITHUB_REF_NAME}"
       - uses: actions/upload-artifact@v3
         with:

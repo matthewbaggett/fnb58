@@ -20,7 +20,7 @@ The build needs cgo. Fyne needs OpenGL, and `go-hid` builds the bundled `hidapi`
 
 | System | Packages for a source build |
 |---|---|
-| Debian, Ubuntu | `gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev` |
+| Debian, Ubuntu | `gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols` |
 | macOS | Xcode command line tools |
 | Windows | MinGW-w64 `gcc` |
 
