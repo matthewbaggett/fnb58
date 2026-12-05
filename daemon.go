@@ -57,11 +57,9 @@ func record(db *sql.DB) error {
 		}
 		st, _ := tx.Prepare("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)")
 		ax, _ := tx.Prepare("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)")
-		for i, r := range batch {
+		for _, r := range batch {
 			st.Exec(r.t, r.s.V, r.s.MA)
-			if i%samplesPerPkt == samplesPerPkt-1 { // one aux row per packet
-				ax.Exec(r.t, r.s.DP, r.s.DN, r.s.TempC)
-			}
+			ax.Exec(r.t, r.s.DP, r.s.DN, r.s.TempC) // D+, D- and temperature at the full sample rate
 		}
 		st.Close()
 		ax.Close()

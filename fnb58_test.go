@@ -188,6 +188,20 @@ func TestStore(t *testing.T) {
 		t.Fatalf("bad gui buckets: %+v %v", gb, err)
 	}
 
+	// No aux table yet: no data and no error.
+	if p, n, err := queryAux(db, now.Add(-time.Minute), now, time.Second); err != nil || p != nil || n != nil {
+		t.Fatalf("aux on old schema: %v %v %v", p, n, err)
+	}
+	if _, err := db.Exec(auxSchema); err != nil {
+		t.Fatal(err)
+	}
+	db.Exec("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)", (base/1e6+8)*1e6+100000, 3.3, 0.6, 30.0)
+	db.Exec("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)", (base/1e6+8)*1e6+140000, 3.1, 0.6, 30.0)
+	dp, dn, err := queryAux(db, now.Add(-time.Minute), now, time.Second)
+	if err != nil || len(dp) != 1 || !near(dp[0].AvgV, 3.2, 1e-9) || dp[0].MaxV != 3.3 || !near(dn[0].AvgV, 0.6, 1e-9) {
+		t.Fatalf("aux buckets: %+v %+v %v", dp, dn, err)
+	}
+
 	// An older database has no aux table. The read-only open must still work, with no aux data.
 	ro, err := openReadOnly(path)
 	if err != nil {
@@ -195,10 +209,66 @@ func TestStore(t *testing.T) {
 	}
 	defer ro.Close()
 	l := queryLatest(ro)
-	if !l.Present || l.HasAux {
-		t.Fatalf("latest on old schema: %+v", l)
+	if !l.Present || !l.HasAux {
+		t.Fatalf("latest with aux: %+v", l)
 	}
 	if _, err := ro.Exec("INSERT INTO samples(t_us,v,ma) VALUES(1,1,1)"); err == nil {
 		t.Fatal("read-only handle accepted a write")
+	}
+}
+
+func TestQueryBus(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(auxSchema); err != nil {
+		t.Fatal(err)
+	}
+	t0 := (time.Now().Add(-time.Minute).UnixMicro() / 1e6) * 1e6
+	put := func(i int, dp, dn float64) {
+		db.Exec("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)", t0+int64(i)*10000, dp, dn, 25.0)
+	}
+	// 100 steady samples, a reset of 3 samples, a steady stretch, then a noisy one.
+	for i := 0; i < 100; i++ {
+		put(i, 3.3, 0.0)
+	}
+	for i := 100; i < 103; i++ {
+		put(i, 0.0, 0.0)
+	}
+	for i := 103; i < 200; i++ {
+		put(i, 3.3, 0.0)
+	}
+	for i := 200; i < 300; i++ {
+		put(i, 3.3+0.1*float64(i%2), 0.1*float64(i%2))
+	}
+	act, resets, err := queryBus(db, time.UnixMicro(t0), time.UnixMicro(t0+4e6), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resets) != 1 || !near(resets[0].T, float64(t0+100*10000)/1e6, 1e-6) || resets[0].Kind != "usb_reset" {
+		t.Fatalf("resets: %+v", resets)
+	}
+	if len(act) < 2 {
+		t.Fatalf("buckets: %+v", act)
+	}
+	steady, noisy := act[0].AvgV, act[len(act)-1].AvgV
+	if noisy <= steady*3 || noisy < 100 { // about 200 mV of change on the noisy second
+		t.Fatalf("steady %.1f mV, noisy %.1f mV", steady, noisy)
+	}
+	// Lines that sit low from the start are not a reset: the bus was never up.
+	db.Exec("DELETE FROM aux")
+	for i := 0; i < 50; i++ {
+		put(i, 0.0, 0.0)
+	}
+	if _, resets, _ = queryBus(db, time.UnixMicro(t0), time.UnixMicro(t0+1e6), time.Second); len(resets) != 0 {
+		t.Fatalf("resets on a dead bus: %+v", resets)
+	}
+	// An old database with no aux table gives nothing and no error.
+	old, _ := openDB(filepath.Join(t.TempDir(), "old.db"))
+	defer old.Close()
+	if a, r, err := queryBus(old, time.Now().Add(-time.Minute), time.Now(), time.Second); a != nil || r != nil || err != nil {
+		t.Fatalf("old schema: %v %v %v", a, r, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -26,6 +27,7 @@ type series struct {
 	avg        func(GBucket) float64
 	lo, hi     func(GBucket) float64
 	zeroBased  bool
+	floor      float64 // smallest top of a zero-based axis
 	decimals   int
 	color      color.Color
 }
@@ -33,10 +35,19 @@ type series struct {
 var (
 	seriesCurrent = series{"Current", "mA",
 		func(b GBucket) float64 { return b.AvgMA }, func(b GBucket) float64 { return b.MinMA }, func(b GBucket) float64 { return b.MaxMA },
-		true, 0, colAccent}
+		true, 10, 0, colAccent}
 	seriesVoltage = series{"Voltage", "V",
 		func(b GBucket) float64 { return b.AvgV }, func(b GBucket) float64 { return b.MinV }, func(b GBucket) float64 { return b.MaxV },
-		false, 3, color.NRGBA{0xc9, 0xd1, 0xe0, 0xff}}
+		false, 0, 3, color.NRGBA{0xc9, 0xd1, 0xe0, 0xff}}
+	seriesBus = series{"Bus activity", "mV",
+		func(b GBucket) float64 { return b.AvgV }, func(b GBucket) float64 { return b.MinV }, func(b GBucket) float64 { return b.MaxV },
+		true, 20, 0, colAccent}
+	seriesDP = series{"D+", "V",
+		func(b GBucket) float64 { return b.AvgV }, func(b GBucket) float64 { return b.MinV }, func(b GBucket) float64 { return b.MaxV },
+		true, 1, 2, color.NRGBA{0xc9, 0xd1, 0xe0, 0xff}}
+	seriesDN = series{"D\u2212", "V",
+		func(b GBucket) float64 { return b.AvgV }, func(b GBucket) float64 { return b.MinV }, func(b GBucket) float64 { return b.MaxV },
+		true, 1, 2, colWarn}
 )
 
 // chart draws one series over time, with a min/max band, a grid, local-time labels, event markers
@@ -44,7 +55,9 @@ var (
 type chart struct {
 	widget.BaseWidget
 	s        series
+	s2       *series // optional second line, drawn over the first
 	data     []GBucket
+	data2    []GBucket
 	bucket   float64 // seconds
 	from, to float64 // unix seconds
 	events   []Event
@@ -60,7 +73,11 @@ func newChart(s series, hv *hover, height float32, showEvents bool) *chart {
 }
 
 func (c *chart) set(data []GBucket, bucket, from, to float64, ev []Event) {
-	c.data, c.bucket, c.from, c.to, c.events = data, bucket, from, to, ev
+	c.setPair(data, nil, bucket, from, to, ev)
+}
+
+func (c *chart) setPair(data, data2 []GBucket, bucket, from, to float64, ev []Event) {
+	c.data, c.data2, c.bucket, c.from, c.to, c.events = data, data2, bucket, from, to, ev
 	c.Refresh()
 }
 
@@ -142,7 +159,7 @@ func (r *chartRenderer) build() {
 	}
 	text := func(s string, x, y float64, col color.Color, size float32, al fyne.TextAlign) {
 		t := canvas.NewText(s, col)
-		t.TextSize, t.Alignment = size, al
+		t.TextSize = size
 		t.TextStyle = fyne.TextStyle{Monospace: true}
 		sz := t.MinSize()
 		switch al {
@@ -166,12 +183,17 @@ func (r *chartRenderer) build() {
 	for _, b := range c.data {
 		lo, hi = math.Min(lo, c.s.lo(b)), math.Max(hi, c.s.hi(b))
 	}
+	if c.s2 != nil {
+		for _, b := range c.data2 {
+			lo, hi = math.Min(lo, c.s2.lo(b)), math.Max(hi, c.s2.hi(b))
+		}
+	}
 	if math.IsInf(lo, 1) {
 		lo, hi = 0, 1
 	}
 	if c.s.zeroBased {
 		lo = 0
-		hi = math.Max(hi*1.08, 10)
+		hi = math.Max(hi*1.08, c.s.floor)
 	} else {
 		pad := math.Max((hi-lo)*0.15, 0.02)
 		lo, hi = lo-pad, hi+pad
@@ -218,37 +240,51 @@ func (r *chartRenderer) build() {
 
 	// Min/max band and the average line. A gap larger than three buckets breaks the line.
 	bw := math.Max(c.bucket/span*(px1-px0), 1)
-	band := color.NRGBA{}
-	if cc, ok := c.s.color.(color.NRGBA); ok {
-		band = cc
-		band.A = 0x30
+	drawSeries := func(s series, data []GBucket) {
+		band := color.NRGBA{}
+		if cc, ok := s.color.(color.NRGBA); ok {
+			band = cc
+			band.A = 0x30
+		}
+		for _, b := range data {
+			x := xOf(b.T)
+			if x+bw < px0 || x > px1 {
+				continue
+			}
+			yh, yl := yOf(s.hi(b)), yOf(s.lo(b))
+			rect := canvas.NewRectangle(band)
+			rect.Move(fyne.NewPos(float32(math.Max(x, px0)), float32(yh)))
+			rect.Resize(fyne.NewSize(float32(math.Min(bw, px1-math.Max(x, px0))), float32(math.Max(yl-yh, 1))))
+			add(rect)
+		}
+		var prevX, prevY, prevT float64
+		havePrev := false
+		for _, b := range data {
+			x := xOf(b.T) + bw/2
+			if x < px0 || x > px1 {
+				continue
+			}
+			y := yOf(s.avg(b))
+			if havePrev && b.T-prevT <= c.bucket*3 {
+				line(prevX, prevY, x, y, s.color, 1.8)
+			}
+			prevX, prevY, prevT, havePrev = x, y, b.T, true
+		}
 	}
-	var prevX, prevY, prevT float64
-	havePrev := false
-	for _, b := range c.data {
-		x := xOf(b.T)
-		if x+bw < px0 || x > px1 {
-			continue
-		}
-		yh, yl := yOf(c.s.hi(b)), yOf(c.s.lo(b))
-		rect := canvas.NewRectangle(band)
-		rect.Move(fyne.NewPos(float32(math.Max(x, px0)), float32(yh)))
-		rect.Resize(fyne.NewSize(float32(math.Min(bw, px1-math.Max(x, px0))), float32(math.Max(yl-yh, 1))))
-		add(rect)
-	}
-	for _, b := range c.data {
-		x := xOf(b.T) + bw/2
-		if x < px0 || x > px1 {
-			continue
-		}
-		y := yOf(c.s.avg(b))
-		if havePrev && b.T-prevT <= c.bucket*3 {
-			line(prevX, prevY, x, y, c.s.color, 1.8)
-		}
-		prevX, prevY, prevT, havePrev = x, y, b.T, true
+	drawSeries(c.s, c.data)
+	if c.s2 != nil {
+		drawSeries(*c.s2, c.data2)
 	}
 	if len(c.data) == 0 {
-		text("no samples in this range", (px0+px1)/2, (py0+py1)/2, colMuted, 13, fyne.TextAlignCenter)
+		msg := "no samples in this range"
+		if c.s2 != nil {
+			msg = "no D+ and D\u2212 data in this range"
+		}
+		text(msg, (px0+px1)/2, (py0+py1)/2, colMuted, 13, fyne.TextAlignCenter)
+	}
+	if c.s2 != nil {
+		text("\u25cf "+c.s.name, px1-120, py0+10, c.s.color, 11, fyne.TextAlignLeading)
+		text("\u25cf "+c.s2.name, px1-60, py0+10, c.s2.color, 11, fyne.TextAlignLeading)
 	}
 
 	// Event markers.
@@ -260,8 +296,11 @@ func (r *chartRenderer) build() {
 			}
 			col := color.Color(colMuted)
 			label := fmt.Sprintf("%s %.0f→%.0f", e.Kind, e.FromMA, e.ToMA)
-			if e.Kind == "mark" {
+			switch {
+			case e.Kind == "mark":
 				col, label = colAccent, "mark: "+e.Note
+			case strings.HasPrefix(e.Kind, "usb_"):
+				col, label = colWarn, "USB "+strings.TrimPrefix(e.Kind, "usb_")
 			}
 			line(x, py0, x, py1, col, 1)
 			text(label, math.Min(x+4, px1-float64(len(label))*6.6), py0+8+float64(i%3)*13, col, 11, fyne.TextAlignLeading)
@@ -281,6 +320,12 @@ func (r *chartRenderer) build() {
 			add(dot)
 			s := fmt.Sprintf("%s  %.*f %s  (%.*f..%.*f)", time.Unix(int64(c.hv.t), 0).Format("15:04:05.0"),
 				c.s.decimals, c.s.avg(b), c.s.unit, c.s.decimals, c.s.lo(b), c.s.decimals, c.s.hi(b))
+			if c.s2 != nil {
+				if j := nearest(c.data2, c.hv.t); j >= 0 {
+					s = fmt.Sprintf("%s  %s %.*f V  %s %.*f V", time.Unix(int64(c.hv.t), 0).Format("15:04:05.0"),
+						c.s.name, c.s.decimals, c.s.avg(b), c.s2.name, c.s2.decimals, c.s2.avg(c.data2[j]))
+				}
+			}
 			tw := float64(len(s))*6.8 + 16
 			tx := x + 12
 			if tx+tw > px1 {

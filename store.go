@@ -17,7 +17,7 @@ func defaultDB() string {
 	return filepath.Join(h, "Documents", "gemini-backup", "fnb58", "power.db")
 }
 
-// auxSchema holds D+, D- and temperature, one row per data packet. It is a separate table, so the
+// auxSchema holds D+, D- and temperature, one row per sample. It is a separate table, so the
 // samples and events tables stay as older versions wrote them. Only the daemon creates it.
 const auxSchema = `CREATE TABLE IF NOT EXISTS aux (t_us INTEGER NOT NULL, dp REAL, dn REAL, temp_c REAL);
 CREATE INDEX IF NOT EXISTS aux_t ON aux(t_us);`
@@ -209,4 +209,78 @@ func queryLatest(db *sql.DB) latest {
 		l.HasAux = true
 	}
 	return l
+}
+
+// queryAux returns D+ and D- as two bucket series (AvgV, MinV and MaxV hold the line voltage). It returns
+// nothing when the database has no aux table, as older databases do.
+func queryAux(db *sql.DB, from, to time.Time, bucket time.Duration) (dp, dn []GBucket, err error) {
+	bu := bucket.Microseconds()
+	rows, err := db.Query(`SELECT (t_us/?)*? AS b, AVG(dp), MIN(dp), MAX(dp), AVG(dn), MIN(dn), MAX(dn), COUNT(*)
+FROM aux WHERE t_us>=? AND t_us<? GROUP BY b ORDER BY b`, bu, bu, from.UnixMicro(), to.UnixMicro())
+	if err != nil {
+		return nil, nil, nil // no aux table
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b int64
+		var p, n GBucket
+		if err := rows.Scan(&b, &p.AvgV, &p.MinV, &p.MaxV, &n.AvgV, &n.MinV, &n.MaxV, &p.N); err != nil {
+			return nil, nil, err
+		}
+		p.T, n.T, n.N = float64(b)/1e6, float64(b)/1e6, p.N
+		dp, dn = append(dp, p), append(dn, n)
+	}
+	return dp, dn, rows.Err()
+}
+
+// Bus state thresholds. A USB reset holds both data lines low (SE0). A line counts as high above
+// resetHigh and as low below resetLow. These are guesses until checked against a known device.
+const (
+	resetLow  = 0.3
+	resetHigh = 1.0
+	maxResets = 200
+)
+
+// queryBus derives USB bus activity from the D+ and D- samples. Each returned bucket holds the mean
+// sample-to-sample change of both lines, in millivolts, in AvgV and MaxV (MinV is 0). A steady bus has
+// a value near 0. It also returns the start of every reset: both lines fall below resetLow after one of
+// them was above resetHigh. It returns nothing when the database has no aux table.
+func queryBus(db *sql.DB, from, to time.Time, bucket time.Duration) (act []GBucket, resets []Event, err error) {
+	bu := bucket.Microseconds()
+	rows, err := db.Query(`WITH s AS (
+  SELECT t_us, dp, dn, LAG(dp) OVER (ORDER BY t_us) AS pdp, LAG(dn) OVER (ORDER BY t_us) AS pdn
+  FROM aux WHERE t_us>=? AND t_us<?)
+SELECT (t_us/?)*? AS b, AVG(ABS(dp-pdp)+ABS(dn-pdn))*1000, COUNT(pdp) FROM s GROUP BY b ORDER BY b`, from.UnixMicro(), to.UnixMicro(), bu, bu)
+	if err != nil {
+		return nil, nil, nil // no aux table
+	}
+	for rows.Next() {
+		var b int64
+		var j float64
+		var n int
+		if err := rows.Scan(&b, &j, &n); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		act = append(act, GBucket{T: float64(b) / 1e6, AvgV: j, MaxV: j, N: n})
+	}
+	rows.Close()
+
+	rr, err := db.Query(`WITH s AS (
+  SELECT t_us, dp, dn, LAG(dp) OVER (ORDER BY t_us) AS pdp, LAG(dn) OVER (ORDER BY t_us) AS pdn
+  FROM aux WHERE t_us>=? AND t_us<?)
+SELECT t_us FROM s WHERE dp<? AND dn<? AND (pdp>? OR pdn>?) ORDER BY t_us LIMIT ?`,
+		from.UnixMicro(), to.UnixMicro(), resetLow, resetLow, resetHigh, resetHigh, maxResets)
+	if err != nil {
+		return act, nil, err
+	}
+	defer rr.Close()
+	for rr.Next() {
+		var t int64
+		if err := rr.Scan(&t); err != nil {
+			return act, resets, err
+		}
+		resets = append(resets, Event{T: float64(t) / 1e6, Kind: "usb_reset"})
+	}
+	return act, resets, rr.Err()
 }
