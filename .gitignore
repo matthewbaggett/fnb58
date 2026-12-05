@@ -1,0 +1,6 @@
+/fnb58
+/fnb58.exe
+/dist/
+*.db
+*.db-shm
+*.db-wal

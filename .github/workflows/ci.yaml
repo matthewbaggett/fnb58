@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Fyne needs OpenGL and X11 headers. go-hid builds its bundled hidapi, which needs libudev.
+      # Skip this step when the runner image already holds them. Use sudo only when not root.
+      - name: Install build libraries
+        run: |
+          set -euo pipefail
+          SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build -trimpath -ldflags "-X main.version=ci-${GITHUB_SHA::7}" -o fnb58 .
+
+      - name: Test
+        run: go test ./...
+
+      - name: Version flag
+        run: ./fnb58 -version

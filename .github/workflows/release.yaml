@@ -1,0 +1,153 @@
+# Release pipeline. A tag named v* builds archives and publishes a Gitea release.
+#
+# The binary needs cgo (hidapi, Fyne/OpenGL), so each target builds natively on a runner of its own OS.
+# Runner labels that this file needs:
+#
+#   ubuntu-latest   linux/amd64        enabled
+#   linux-arm64     linux/arm64        DISABLED: needs a native arm64 Linux runner with the same libraries
+#   macos-arm64     darwin/arm64       DISABLED: needs a macOS runner on Apple silicon
+#   macos-amd64     darwin/amd64       DISABLED: needs a macOS runner on Intel (or Apple silicon with Rosetta
+#                                      and GOARCH=amd64; macOS cross-builds with cgo need the Xcode SDK)
+#   windows         windows/amd64      DISABLED: needs a Windows runner with Git Bash and MinGW-w64 gcc
+#
+# A disabled job holds `if: false`. Remove that line when a runner with the label exists.
+# No cross-compile toolchain is used: Fyne cgo cross-builds need an OpenGL and X11 sysroot for each
+# target, and fyne-cross runs docker volume mounts that fail inside a job container on this forge.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  GOFLAGS: -trimpath
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install build libraries
+        run: |
+          set -euo pipefail
+          SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols
+      - name: Test
+        run: go test ./...
+      - name: Package
+        run: ./scripts/package.sh linux amd64 "${GITHUB_REF_NAME}"
+      # v3: this forge does not implement the v4 artifact API.
+      - uses: actions/upload-artifact@v3
+        with:
+          name: dist-linux-amd64
+          path: dist/*
+
+  linux-arm64:
+    if: false # no native arm64 Linux runner. See the header.
+    runs-on: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install build libraries
+        run: |
+          set -euo pipefail
+          SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols
+      - run: ./scripts/package.sh linux arm64 "${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v3
+        with:
+          name: dist-linux-arm64
+          path: dist/*
+
+  macos-arm64:
+    if: false # no macOS runner. See the header.
+    runs-on: macos-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: ./scripts/package.sh darwin arm64 "${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v3
+        with:
+          name: dist-darwin-arm64
+          path: dist/*
+
+  macos-amd64:
+    if: false # no Intel macOS runner. See the header.
+    runs-on: macos-amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: ./scripts/package.sh darwin amd64 "${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v3
+        with:
+          name: dist-darwin-amd64
+          path: dist/*
+
+  windows-amd64:
+    if: false # no Windows runner. See the header.
+    runs-on: windows
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # MinGW-w64 gcc must be on PATH (for example from MSYS2: pacman -S mingw-w64-x86_64-gcc).
+      - run: ./scripts/package.sh windows amd64 "${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v3
+        with:
+          name: dist-windows-amd64
+          path: dist/*
+
+  publish:
+    needs: [linux-amd64, linux-arm64, macos-arm64, macos-amd64, windows-amd64]
+    # The disabled jobs report "skipped". Publish what built.
+    if: ${{ !cancelled() && needs.linux-amd64.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v3
+        with:
+          path: artifacts
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release/ \;
+          cd release
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create the release and upload the files
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          api="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
+          body=$(printf 'Release %s. Check the files with SHA256SUMS.' "${GITHUB_REF_NAME}")
+          id=$(curl -fsS -X POST "${api}/releases" \
+            -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
+            -d "$(printf '{"tag_name":"%s","name":"%s","body":"%s"}' "${GITHUB_REF_NAME}" "${GITHUB_REF_NAME}" "${body}")" \
+            | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n1)
+          test -n "${id}"
+          for f in release/*; do
+            echo "upload ${f}"
+            curl -fsS -X POST "${api}/releases/${id}/assets?name=$(basename "${f}")" \
+              -H "Authorization: token ${TOKEN}" -F "attachment=@${f}" >/dev/null
+          done
