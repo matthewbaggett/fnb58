@@ -63,7 +63,7 @@ type guiApp struct {
 	childOK string
 
 	cV, cMA, cW, cAh, cWh, cDP, cDN, cT, cMin, cAvg, cMax *card
-	current, voltage                                      *chart
+	current, voltage, dlines, bus                         *chart
 	status                                                *canvas.Text
 	dot                                                   *canvas.Circle
 	startBtn, pauseBtn                                    *widget.Button
@@ -93,7 +93,7 @@ func gui(args []string) {
 	a := app.New()
 	a.Settings().SetTheme(darkTheme{})
 	w := a.NewWindow("FNB58 power meter")
-	w.Resize(fyne.NewSize(1180, 860))
+	w.Resize(fyne.NewSize(1180, 1100))
 	w.SetContent(g.build())
 	w.SetOnClosed(g.stopChild)
 
@@ -121,6 +121,8 @@ func (g *guiApp) build() fyne.CanvasObject {
 	g.hv = &hover{update: func() {
 		g.current.Refresh()
 		g.voltage.Refresh()
+		g.dlines.Refresh()
+		g.bus.Refresh()
 	}}
 	g.cV = newCard("VOLTAGE", "V", true)
 	g.cMA = newCard("CURRENT", "mA", true)
@@ -134,7 +136,10 @@ func (g *guiApp) build() fyne.CanvasObject {
 	g.cAvg = newCard("AVERAGE", "mA", false)
 	g.cMax = newCard("MAX", "mA", false)
 	g.current = newChart(seriesCurrent, g.hv, 300, true)
-	g.voltage = newChart(seriesVoltage, g.hv, 170, false)
+	g.voltage = newChart(seriesVoltage, g.hv, 150, false)
+	g.dlines = newChart(seriesDP, g.hv, 130, false)
+	g.dlines.s2 = &seriesDN
+	g.bus = newChart(seriesBus, g.hv, 100, true)
 
 	title := canvas.NewText("FNB58", colText)
 	title.TextSize, title.TextStyle = 20, fyne.TextStyle{Bold: true}
@@ -161,8 +166,12 @@ func (g *guiApp) build() fyne.CanvasObject {
 
 	top := container.NewGridWithColumns(5, g.cV.obj, g.cMA.obj, g.cW.obj, g.cAh.obj, g.cWh.obj)
 	mid := container.NewGridWithColumns(6, g.cDP.obj, g.cDN.obj, g.cT.obj, g.cMin.obj, g.cAvg.obj, g.cMax.obj)
-	charts := container.NewVSplit(g.current, g.voltage)
-	charts.Offset = 0.62
+	usb := container.NewVSplit(g.dlines, g.bus)
+	usb.Offset = 0.62
+	lower := container.NewVSplit(g.voltage, usb)
+	lower.Offset = 0.36
+	charts := container.NewVSplit(g.current, lower)
+	charts.Offset = 0.42
 	return container.NewPadded(container.NewBorder(
 		container.NewVBox(bar, top, mid), nil, nil, nil, charts))
 }
@@ -215,7 +224,8 @@ func (g *guiApp) refresh() {
 	if bucket < 10*time.Millisecond {
 		bucket = 10 * time.Millisecond
 	}
-	var data []GBucket
+	var data, dp, dn, act []GBucket
+	var resets []Event
 	var evs []Event
 	var err error
 	if !paused || g.last.data == nil || g.last.to != float64(end.UnixMicro())/1e6 || g.last.bucket != bucket.Seconds() {
@@ -224,6 +234,8 @@ func (g *guiApp) refresh() {
 			return
 		}
 		evs = queryEventsSafe(g.db, from, end)
+		dp, dn, _ = queryAux(g.db, from, end, bucket)
+		act, resets, _ = queryBus(g.db, from, end, bucket)
 	}
 
 	fyne.Do(func() {
@@ -250,6 +262,8 @@ func (g *guiApp) refresh() {
 		g.stats(data, bucket.Seconds(), win)
 		g.current.set(data, bucket.Seconds(), g.last.from, g.last.to, evs)
 		g.voltage.set(data, bucket.Seconds(), g.last.from, g.last.to, nil)
+		g.dlines.setPair(dp, dn, bucket.Seconds(), g.last.from, g.last.to, nil)
+		g.bus.set(act, bucket.Seconds(), g.last.from, g.last.to, resets)
 	})
 }
 

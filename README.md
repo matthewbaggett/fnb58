@@ -1,14 +1,51 @@
+<div align="center">
+
 # fnb58
 
-`fnb58` is one program for the FNIRSI FNB58 USB power meter. It records every sample to a SQLite
-database. It also queries the data, finds power events, and shows a live window.
+**See every milliamp.**
 
-The same binary runs in six modes. Run `fnb58 -version` to see the version.
+One small program for the FNIRSI FNB58 USB power meter.<br>
+It records every sample, finds the moments the load changes, and draws a live dark dashboard.
+
+<img src="docs/images/overview.png" alt="The fnb58 window with live readouts and graphs of current, voltage, D+ and D-, and bus activity" width="900">
+
+</div>
+
+## Why
+
+The meter shows one number. `fnb58` keeps all of them. You can then ask what happened at 19:54, not only what is happening now.
+
+- **Records everything.** The daemon writes 100 samples each second to a SQLite file.
+- **Finds events for you.** Power on, power off, and load steps latch as events. A script can wait for one.
+- **One binary.** Recorder, query tool, and window are the same file.
+- **Live while it records.** The window reads the database, so it runs next to the daemon.
+- **Shows the data lines too.** D+ and D- are graphed, with a bus activity strip and USB reset markers.
+
+## Screens
+
+| | |
+|---|---|
+| <img src="docs/images/burst.png" alt="A ten second window"> | <img src="docs/images/events.png" alt="A 25 minute window with event markers"> |
+| **10 seconds.** Each pulse of the load, with the matching dip in voltage from the cable. | **Events on the graph.** The board turns off and on, a benchmark starts, and every change has a labelled line. |
+| <img src="docs/images/hour.png" alt="A one hour window"> | <img src="docs/images/stopped.png" alt="The window when no data arrives"> |
+| **1 hour.** The charge and energy cards add up the visible range. | **No daemon yet?** One click starts the recorder as a child process. |
+
+The window shows:
+
+| Area | Content |
+|---|---|
+| Top row | Voltage, current, power, and the charge (mAh) and energy (Wh) of the visible range |
+| Second row | D+, D-, temperature, and the minimum, average, and maximum current |
+| Graphs | Current, voltage, D+ and D- together, and bus activity |
+| Controls | A window of 10 s, 1 min, 5 min, or 1 h. Pause. Start recording |
+
+Move the pointer over a graph to read the exact value at that time. Event rows from the `events` table show as labelled vertical lines. Times use your local time zone.
+
+The screenshots use made-up data from `scripts/gen-demo.go`, not a real board.
 
 ## Install
 
-Download the archive for your system from the releases page of this repository. Unpack it and
-copy `fnb58` to a folder on your `PATH`. Each release has a `SHA256SUMS` file.
+Download the archive for your system from the releases page. Each release has a `SHA256SUMS` file. Unpack the archive and copy `fnb58` to a folder on your `PATH`.
 
 To build from source, install Go 1.26 or later and a C compiler. Then run:
 
@@ -16,7 +53,7 @@ To build from source, install Go 1.26 or later and a C compiler. Then run:
 go build -o fnb58 .
 ```
 
-The build needs cgo. Fyne needs OpenGL, and `go-hid` builds the bundled `hidapi`.
+The build needs cgo. Fyne draws with OpenGL, and `go-hid` builds the bundled `hidapi`.
 
 | System | Packages for a source build |
 |---|---|
@@ -24,7 +61,33 @@ The build needs cgo. Fyne needs OpenGL, and `go-hid` builds the bundled `hidapi`
 | macOS | Xcode command line tools |
 | Windows | MinGW-w64 `gcc` |
 
-## Modes
+### macOS
+
+Nothing to install. macOS reads the meter through `hidapi` and needs no driver. The first run of a downloaded binary can need approval in System Settings, under Privacy and Security.
+
+### Linux
+
+Copy the udev rule, so a normal user can open the device:
+
+```bash
+sudo cp contrib/99-fnb58.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Unplug the meter and plug it in again. The window needs OpenGL and a display.
+
+### Windows
+
+Run `fnb58.exe` from a terminal. Windows needs no driver for a HID device.
+
+## Use
+
+Start the recorder in one terminal and open the window in another:
+
+```bash
+fnb58 daemon -db power.db
+fnb58 gui -db power.db
+```
 
 | Mode | What it does |
 |---|---|
@@ -35,12 +98,10 @@ The build needs cgo. Fyne needs OpenGL, and `go-hid` builds the bundled `hidapi`
 | `wait` | Blocks until a matching event arrives. Exits 0 on a match, 1 on a time out |
 | `gui` | Opens the live window. It reads the database, so it runs while a daemon runs |
 
-Every mode that uses the database takes `-db <file>`. The default is
-`~/Documents/gemini-backup/fnb58/power.db`.
+Every mode that uses the database takes `-db <file>`. The default is `~/Documents/gemini-backup/fnb58/power.db`. Run `fnb58 -version` to see the version.
 
 ```bash
-fnb58 daemon -db power.db
-fnb58 query -last 5m -bucket 1s -json - 
+fnb58 query -last 5m -bucket 1s -json -
 fnb58 query -from 19:40:00 -to 19:45:00 -csv out.csv -svg out.svg
 fnb58 events -last 10m -kind step_up -json
 fnb58 mark "pressed power button"
@@ -48,11 +109,11 @@ fnb58 wait -kind step_up -min-to 300 -timeout 120s
 fnb58 gui -window 60
 ```
 
+The GUI opens the database read-only. When no data arrives, it shows a **Start recording** button. The button starts `fnb58 daemon` as a child process. The child stops when you close the window.
+
 ### Events
 
-The daemon averages the current in 200 ms buckets. It keeps the last stable level. It latches an
-event when the 600 ms average leaves that level by more than the larger of 30 mA and 25 %, for
-three buckets in a row.
+The daemon averages the current in 200 ms buckets. It keeps the last stable level. It latches an event when the 600 ms average leaves that level by more than the larger of 30 mA and 25 %, for three buckets in a row.
 
 | Kind | Meaning |
 |---|---|
@@ -62,17 +123,22 @@ three buckets in a row.
 | `step_down` | The level fell |
 | `mark` | A marker that `fnb58 mark` inserted |
 
-### The GUI
+`wait` without `-kind` matches any kind except `mark`.
 
-The window shows the live voltage, current, power, and D+, D-, and temperature values. It shows
-the charge (mAh) and energy (Wh) of the visible range. It also shows the minimum, average, and
-maximum current. Below the read-outs are a current graph and a voltage graph. Pick a window of
-10 s, 1 min, 5 min, or 1 h. Pause freezes the graphs. Move the pointer over a graph to read a
-value. Event rows from the `events` table show as labelled vertical lines.
+## D+ and D-, and bus activity
 
-The GUI opens the database read-only. When no data arrives, it shows a **Start recording**
-button. The button starts `fnb58 daemon` as a child process. The child stops when you close the
-window. D+, D-, and temperature show only for samples that a daemon of this version recorded.
+The meter reports the voltage on the two USB data lines. It does not show packets. The meter samples 100 times each second, and USB signals are millions of times faster. The window can show the state of the bus, not its content:
+
+| What you see | What it can mean |
+|---|---|
+| D+ near 3.3 V, D- near 0 V | A full-speed device is attached |
+| Both lines near 0 V | No device, or a high-speed device that is idle |
+| A **USB reset** marker | Both lines fell low after one was high. A reset lasts 10 ms or more, so a few samples show it. It usually marks the start of enumeration |
+| The bus activity strip rises | The lines move from sample to sample, so the bus is busy. A flat strip means a steady bus |
+
+The strip shows the mean change between neighbouring samples, in millivolts, for both lines. The window computes it when it draws. It writes nothing to the `events` table.
+
+> **Not yet checked on a real meter.** The reset test uses fixed levels: both lines below 0.3 V after one was above 1.0 V. These levels are guesses. A high-speed device signals at about 400 mV, so it can be too small to see. Check the strip with a device that you know, and plug it in and out.
 
 ## Database
 
@@ -82,15 +148,13 @@ SQLite, WAL mode. Times are microseconds since the Unix epoch.
 |---|---|
 | `samples` | `t_us INTEGER`, `v REAL` (volts), `ma REAL` (milliamps) |
 | `events` | `t_us INTEGER`, `kind TEXT`, `from_ma REAL`, `to_ma REAL`, `note TEXT` |
-| `aux` | `t_us INTEGER`, `dp REAL` (volts), `dn REAL` (volts), `temp_c REAL`. One row for each data packet |
+| `aux` | `t_us INTEGER`, `dp REAL` (volts), `dn REAL` (volts), `temp_c REAL`. One row for each sample |
 
-`samples` and `events` are the same as in earlier versions. Only the daemon creates `aux`. Old
-databases work without it.
+`samples` and `events` are the same as in earlier versions. Only the daemon creates `aux`. Old databases work without it, and the window then shows `not recorded`.
 
 ## Protocol notes
 
-The meter is a USB HID device. USB ID `2e3c:5558`. Reports are 64 bytes. Byte 0 of a write
-buffer is the report ID, `0`.
+The meter is a USB HID device. USB ID `2e3c:5558`. Reports are 64 bytes. Byte 0 of a write buffer is the report ID, `0`.
 
 | Frame | Bytes | Purpose |
 |---|---|---|
@@ -99,8 +163,7 @@ buffer is the report ID, `0`.
 | `aa 83 ... 9e` | The same layout | Keep-alive. Send about once each second |
 | `aa 04 ...` | Four samples of 15 bytes, from byte 2 | Data. 100 samples each second |
 
-The checksum in byte 63 is CRC-8 with polynomial `0x39`, initial value `0x42`, no reflection,
-no final XOR, over bytes 1 to 62. The tests check it against the three known frames.
+The checksum in byte 63 is CRC-8 with polynomial `0x39`, initial value `0x42`, no reflection, no final XOR, over bytes 1 to 62. The tests check it against the three known frames.
 
 One sample, little endian:
 
@@ -113,39 +176,16 @@ One sample, little endian:
 | 12 | Unknown. Reads as 1 | |
 | 13 to 14 | Temperature, `uint16` | 0.1 °C |
 
-Two public logger projects document this layout. This project checked the voltage and current
-fields on a real meter. It has not yet checked D+, D-, and temperature on a real meter.
+Two public logger projects document this layout. This project checked the voltage and current fields on a real meter. It has not yet checked D+, D-, and temperature on a real meter.
 
 ### What the host cannot do
 
-No public source documents a command that switches the meter output or cuts power or data. The
-FNB58 is an in-line meter and has no switching part. The only write that changes the meter
-behaviour is a fast-charge trigger, which asks the power source for another voltage. The public
-trigger frames conflict with each other and no source marks them as verified, so this project
-does not send them.
+No public source documents a command that switches the meter output or cuts power or data. The FNB58 is an in-line meter and has no switching part. The only write that changes the meter behaviour is a fast-charge trigger, which asks the power source for another voltage. The public trigger frames conflict with each other and no source marks them as verified, so this project does not send them.
 
-## Run on macOS
+## Releases and CI
 
-Nothing to install. macOS reads the meter through `hidapi` and needs no driver. The first run of
-a downloaded binary can need approval in System Settings, under Privacy and Security.
+A push runs `go vet`, `go build`, and the tests. A tag named `v*` builds the release archives and publishes them. Read `.github/workflows/release.yaml` for the runner labels that each target needs. Today only the Linux amd64 job is enabled. The other targets need native runners.
 
-## Run on Linux
+## Microsite
 
-Copy the udev rule, so a normal user can open the device:
-
-```bash
-sudo cp contrib/99-fnb58.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
-
-Unplug the meter and plug it in again. The GUI needs OpenGL and a display.
-
-## Run on Windows
-
-Run `fnb58.exe` from a terminal. Windows needs no driver for a HID device.
-
-## Releases
-
-A push runs `go vet`, `go build`, and the tests. A tag named `v*` builds the release archives and
-publishes them. Read `.github/workflows/release.yaml` for the runner labels that each target
-needs. Today only the Linux amd64 job is enabled. The other targets need native runners.
+The `site/` folder holds a static page for the project. Open `site/index.html` in a browser, or serve the folder with any static file server.
