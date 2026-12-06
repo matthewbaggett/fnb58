@@ -1,0 +1,17 @@
+# actionlint reads these workflows as GitHub Actions. This project runs them on Forgejo Actions. Each entry
+# below names the GitHub assumption that does not hold here.
+self-hosted-runner:
+  # Runner labels of the release jobs that wait for a runner. No such runner exists yet.
+  labels:
+    - linux-arm64
+    - macos-arm64
+    - macos-amd64
+    - windows
+
+paths:
+  .github/workflows/release.yaml:
+    ignore:
+      # Forgejo does not implement the v4 artifact API. v3 is the newest version that works here.
+      - 'the runner of "actions/(upload|download)-artifact@v3" action is too old'
+      # The jobs for linux-arm64, macOS and Windows hold `if: false` until a runner with that label exists.
+      - 'constant expression "false" in condition'

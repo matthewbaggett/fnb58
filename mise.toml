@@ -1,0 +1,58 @@
+# Host toolchain for fnb58, managed by mise (https://mise.jdx.dev).
+#
+# It pins the tools that a commit or a push runs. hk.pkl names the steps, and `mise run hooks`
+# installs them as git hooks.
+#
+#   brew install mise                 # or see mise.jdx.dev
+#   eval "$(mise activate zsh)"       # add to ~/.zshrc
+#   mise install                      # install every tool below
+#   mise run hooks                    # install the git hooks, once for each clone
+#
+# The prose lint (bin/lint-prose-quality.php) also needs `php` on PATH. Homebrew's php is enough.
+# The Go build needs cgo, so a C compiler must be on PATH too.
+
+min_version = "2026.1.0"
+
+[settings]
+# Write and read mise.lock: the exact version and a checksum for each platform of each tool.
+lockfile = true
+
+[tools]
+# Same minor as go.mod. A patch release is fine.
+go = "1.26.5"
+
+# The hook runner. hk 2 has its own Pkl evaluator, so pkl is only for editing hk.pkl by hand.
+"aqua:jdx/hk" = "2.15.0"
+pkl = "0.32.1"
+
+# The vcs binary: the one command for commit, push, branch, merge, pull requests, and CI reads. The release
+# files are bare binaries, so rename_exe names the command `vcs`. See
+# .claude/agent-standards/docs/Topics/Vcs-Binary.md.
+"github:matthewbaggett/vcs" = { version = "0.0.13", rename_exe = "vcs" }
+
+# Linters. Each one is a single static binary.
+shellcheck = "0.11.0"
+actionlint = "1.7.12"
+"go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint" = "2.14.0"
+
+# The engine of the prose lint (ASD-STE100).
+vale = "3.22.0"
+
+[tasks.hooks]
+description = "Install the git hooks that hk.pkl defines. Run once. The hooks cover every worktree."
+run = '''
+hp=$(git config --get core.hooksPath || true)
+if [ -n "$hp" ]; then
+  echo "core.hooksPath is '$hp', so hk's hooks would never run. Unset it first." >&2
+  exit 1
+fi
+hk install --mise
+'''
+
+[tasks.check]
+description = "Run every lint and every test by hand, on the whole tree."
+run = "hk check --all"
+
+[tasks.fix]
+description = "Fix what a fixer can fix (gofmt), on the whole tree."
+run = "hk fix --all"
