@@ -98,6 +98,8 @@ fnb58 gui -db power.db
 | `wait` | Blocks until a matching event arrives. Exits 0 on a match, 1 on a time out |
 | `gui` | Opens the live window. It reads the database, so it runs while a daemon runs |
 | `scan` | Lists nearby Bluetooth devices. It only listens. See [Bluetooth](#bluetooth) |
+| `inject` | Streams extra voltage and current readings into the database. See [Extra feeds](#extra-feeds) |
+| `feeds` | Lists the injected feeds |
 
 Every mode that uses the database takes `-db <file>`. The default is `~/Documents/gemini-backup/fnb58/power.db`. Run `fnb58 -version` to see the version.
 
@@ -164,6 +166,37 @@ The window shows where the data comes from, for example `Bluetooth · FNB58-0532
 
 When no data arrives, the window shows **Start recording** and a choice of `Bluetooth` or `USB`. The default is Bluetooth. Flags of `fnb58 gui`: `-transport ble|usb`, `-ble-name`, `-ble-addr`. In a macOS build without Bluetooth, Start recording starts the recorder through the app bundle (`fnb58.app` next to the program, in `~/Library/Application Support/fnb58`, in `/Applications`, or the path in `FNB58_APP`). That recorder keeps running after you close the window. The graphs use buckets that are never shorter than the time between two readings. So the 10 Hz Bluetooth stream draws as one clean line, and the charge and energy sums stay right.
 
+## Extra feeds
+
+Another program can stream its own voltage and current readings into the database. The window then draws them over the meter, so you can compare two sources or check the timing between them. A reading has a time, a feed name, and a voltage, a current, or both. Either value can be missing.
+
+```bash
+# one reading
+fnb58 inject -feed rail-3v3 -v 3.29 -ma 41.5
+
+# a stream: one reading on each line, from a pipe or a file
+my-sensor | fnb58 inject -feed rail-3v3
+fnb58 inject -feed rail-3v3 -format json -offset -150ms readings.jsonl
+
+# list the feeds, and read one back
+fnb58 feeds
+fnb58 query -feed rail-3v3 -last 5m -bucket 1s -csv -
+```
+
+| Line format | Example |
+|---|---|
+| CSV, arrival time | `3.29,41.5` (volts, milliamps) |
+| CSV, with time | `1796591410.25,3.29,41.5` |
+| JSON | `{"t":1796591410.25,"v":3.29,"ma":41.5}`. `"a"` in amps works instead of `"ma"` |
+
+- A line with no time gets the time it arrives. A time can be in seconds, milliseconds, microseconds, or nanoseconds. `-t-unit auto` picks from the size of the number.
+- `-offset` adds its value to every time. Use it for a clock that runs early or late, for example `-offset -150ms`.
+- The stream skips a blank line, a `#` comment, and a CSV header. It skips a bad line with a warning, and goes on.
+- The name `meter` is for the meter. A feed can't use it.
+- The window draws up to three feeds in the range. It draws a feed in the current graph when it has current readings, and in the voltage graph when it has voltage readings.
+
+A program that doesn't want to run `fnb58` can write to the table itself. The table is `ext(t_us INTEGER, feed TEXT, v REAL, ma REAL)`. Create it with `CREATE TABLE IF NOT EXISTS`, and insert with times in microseconds since the Unix epoch.
+
 ## D+ and D-, and bus activity
 
 The meter reports the voltage on the two USB data lines. It does not show packets. The meter samples 100 times each second, and USB signals are millions of times faster. The window can show the state of the bus, not its content:
@@ -188,9 +221,10 @@ SQLite, WAL mode. Times are microseconds since the Unix epoch.
 | `samples` | `t_us INTEGER`, `v REAL` (volts), `ma REAL` (milliamps) |
 | `events` | `t_us INTEGER`, `kind TEXT`, `from_ma REAL`, `to_ma REAL`, `note TEXT` |
 | `aux` | `t_us INTEGER`, `dp REAL` (volts), `dn REAL` (volts), `temp_c REAL`. One row for each sample |
+| `ext` | `t_us INTEGER`, `feed TEXT`, `v REAL` (volts), `ma REAL` (milliamps). Injected readings. Either value can be `NULL` |
 | `source` | `t_us INTEGER`, `transport TEXT` (`usb` or `ble`), `device TEXT`. One row each time a recorder connects |
 
-`samples` and `events` are the same as in earlier versions. Only the daemon creates `aux` and `source`. Old databases work without it, and the window then shows `not recorded`.
+`samples` and `events` are the same as in earlier versions. Only the daemon creates `aux` and `source`. `inject` creates `ext`. Old databases work without it, and the window then shows `not recorded`.
 
 ## Protocol notes
 
