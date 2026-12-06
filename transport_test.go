@@ -169,3 +169,22 @@ func TestHeartbeat(t *testing.T) {
 		t.Fatalf("%d heartbeat rows", n)
 	}
 }
+
+func TestRefreshInterval(t *testing.T) {
+	ms := time.Millisecond
+	cases := []struct {
+		win, cost, want time.Duration
+	}{
+		{10 * time.Second, 0, 100 * ms},       // a short window is limited by the floor
+		{time.Minute, 0, 100 * ms},            // 1 min moves one pixel in 55 ms: still the floor
+		{5 * time.Minute, 0, 272 * ms},        // 5 min: one pixel in 272 ms
+		{time.Hour, 0, 3 * time.Second},       // a long window needs few refreshes
+		{10 * time.Second, 80 * ms, 320 * ms}, // a slow refresh backs off: 4 times its cost
+		{time.Hour, 2 * time.Second, 8 * time.Second},
+	}
+	for _, c := range cases {
+		if got := refreshInterval(c.win, c.cost); got < c.want-2*ms || got > c.want+2*ms {
+			t.Errorf("refreshInterval(%v, %v) = %v, want %v", c.win, c.cost, got, c.want)
+		}
+	}
+}
