@@ -107,6 +107,24 @@ func dbWarn(what string, err error) {
 	fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "database: could not", what+":", err)
 }
 
+// daemonState is what the heartbeat reports.
+var daemonState atomic.Value
+
+func setDaemonState(s string) { daemonState.Store(s) }
+func getDaemonState() string {
+	if s, ok := daemonState.Load().(string); ok {
+		return s
+	}
+	return "starting"
+}
+
+func shorten(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
 func daemon(args []string) {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	dbp := fs.String("db", defaultDB(), "SQLite file")
@@ -123,10 +141,20 @@ func daemon(args []string) {
 	must(err)
 	_, err = db.Exec(sourceSchema)
 	must(err)
+	_, err = db.Exec(heartbeatSchema)
+	must(err)
 	if *transport == "usb" {
 		must(hid.Init())
 	}
+	setDaemonState("starting")
+	go func() { // a heartbeat every 2 s, even while the meter is missing
+		for {
+			beat(db, *transport, getDaemonState())
+			time.Sleep(2 * time.Second)
+		}
+	}()
 	for {
+		setDaemonState("searching")
 		if *transport == "ble" {
 			err = recordBLE(db, *bleName, *bleAddr)
 		} else {
@@ -134,6 +162,7 @@ func daemon(args []string) {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "meter:", err, "(retrying)")
+			setDaemonState("error: " + shorten(err.Error(), 80))
 		}
 		time.Sleep(2 * time.Second)
 	}
@@ -153,6 +182,7 @@ func record(db *sql.DB) error {
 	}
 	fmt.Println(time.Now().Format("15:04:05"), "recording")
 	recordSource(db, "usb", "FNB58 USB 2e3c:5558")
+	setDaemonState("recording")
 	keep := time.Now()
 	buf := make([]byte, 64)
 	rec := newRecorder(db)

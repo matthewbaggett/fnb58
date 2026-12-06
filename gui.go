@@ -20,11 +20,19 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
+// dim shows that a live value has no signal: a dash, in the muted colour.
+func (c *card) dim() {
+	c.value.Text, c.sub.Text, c.value.Color = "\u2014", "no signal", colMuted
+	c.value.Refresh()
+	c.sub.Refresh()
+}
+
 // card is one big read-out: a small title, a large monospace value, and a unit or note.
 type card struct {
 	obj   fyne.CanvasObject
 	value *canvas.Text
 	sub   *canvas.Text
+	base  color.Color // the colour of a live value
 }
 
 func newCard(title, unit string, accent bool) *card {
@@ -43,11 +51,12 @@ func newCard(title, unit string, accent bool) *card {
 	bg.CornerRadius = 12
 	bg.StrokeColor, bg.StrokeWidth = colBorder, 1
 	body := container.NewVBox(t, v, s)
-	return &card{obj: container.NewStack(bg, container.NewPadded(container.NewPadded(body))), value: v, sub: s}
+	return &card{obj: container.NewStack(bg, container.NewPadded(container.NewPadded(body))), value: v, sub: s, base: v.Color}
 }
 
 func (c *card) set(value, sub string) {
 	c.value.Text, c.sub.Text = value, sub
+	c.value.Color = c.base
 	c.value.Refresh()
 	c.sub.Refresh()
 }
@@ -252,6 +261,8 @@ func (g *guiApp) refresh() {
 	from := end.Add(-win)
 	hz := queryRate(g.db)
 	bucket := chooseBucket(win, hz)
+	hbAge, _, hbState, hbOK := queryHeartbeat(g.db)
+	hbAlive := hbOK && hbAge < heartbeatMaxAge
 	srcTr, srcDev := querySource(g.db)
 	if srcTr == "" {
 		srcTr = inferTransport(hz) // an older recorder wrote no source row
@@ -280,21 +291,26 @@ func (g *guiApp) refresh() {
 	}
 
 	fyne.Do(func() {
-		g.showStatus(l, running)
+		g.showStatus(l, running, hbAlive, hbState)
 		g.showSource(srcTr, srcDev, hz, running)
-		if l.Present {
+		switch {
+		case running:
 			g.cV.set(fmt.Sprintf("%.3f", l.V), "V")
 			g.cMA.set(fmt.Sprintf("%.0f", l.MA), "mA")
 			g.cW.set(fmt.Sprintf("%.3f", l.V*l.MA/1000), "W")
-		}
-		if l.HasAux {
-			g.cDP.set(fmt.Sprintf("%.3f", l.DP), "V")
-			g.cDN.set(fmt.Sprintf("%.3f", l.DN), "V")
-			g.cT.set(fmt.Sprintf("%.1f", l.TempC), "°C")
-		} else {
-			g.cDP.set("—", "not recorded")
-			g.cDN.set("—", "not recorded")
-			g.cT.set("—", "not recorded")
+			if l.HasAux {
+				g.cDP.set(fmt.Sprintf("%.3f", l.DP), "V")
+				g.cDN.set(fmt.Sprintf("%.3f", l.DN), "V")
+				g.cT.set(fmt.Sprintf("%.1f", l.TempC), "\u00b0C")
+			} else {
+				g.cDP.set("\u2014", "not recorded")
+				g.cDN.set("\u2014", "not recorded")
+				g.cT.set("\u2014", "not recorded")
+			}
+		default: // the meter is silent: do not show the last value as if it were live
+			for _, c := range []*card{g.cV, g.cMA, g.cW, g.cDP, g.cDN, g.cT} {
+				c.dim()
+			}
 		}
 		if data == nil && evs == nil && paused && g.last.data != nil {
 			return
@@ -315,7 +331,7 @@ func queryEventsSafe(db *sql.DB, from, to time.Time) []Event {
 	return e
 }
 
-func (g *guiApp) showStatus(l latest, running bool) {
+func (g *guiApp) showStatus(l latest, running, recorderAlive bool, recorderState string) {
 	g.mu.Lock()
 	msg := g.childOK
 	started := g.child != nil || time.Since(g.startedAt) < 20*time.Second
@@ -334,9 +350,14 @@ func (g *guiApp) showStatus(l latest, running bool) {
 		g.status.Text = fmt.Sprintf("no data for %.0f s", time.Since(l.T).Seconds())
 	}
 	if !running {
-		if started {
-			g.status.Text += " · starting recorder" + msg
-		} else {
+		switch {
+		case recorderAlive: // a recorder runs and waits for the meter: do not offer a second one
+			g.status.Text += " \u00b7 recorder: " + recorderState
+			g.startBtn.Hide()
+			g.transportSel.Hide()
+		case started:
+			g.status.Text += " \u00b7 starting recorder" + msg
+		default:
 			g.startBtn.Show()
 			g.transportSel.Show()
 		}

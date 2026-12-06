@@ -300,6 +300,20 @@ func (r *chartRenderer) build() {
 		}
 	}
 	meterGap := math.Max(c.bucket*3, 0.5)
+	// Shade the spans with no data, behind the lines, so a missing meter is not mistaken for zero.
+	for _, gp := range findGaps(c.data, c.bucket, meterGap, math.Max(meterGap, 5), c.to) {
+		x0, x1 := math.Max(xOf(gp[0]), px0), math.Min(xOf(gp[1]), px1)
+		if x1-x0 < 2 {
+			continue
+		}
+		shade := canvas.NewRectangle(color.NRGBA{0xe8, 0x9a, 0x4a, 0x26})
+		shade.Move(fyne.NewPos(float32(x0), float32(py0)))
+		shade.Resize(fyne.NewSize(float32(x1-x0), float32(py1-py0)))
+		add(shade)
+		if c.showEv && x1-x0 > 80 {
+			text("no data", (x0+x1)/2, py1-12, colWarn, 11, fyne.TextAlignCenter)
+		}
+	}
 	drawSeries(c.s, c.data, meterGap)
 	if c.s2 != nil {
 		drawSeries(*c.s2, c.data2, meterGap)

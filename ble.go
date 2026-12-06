@@ -171,13 +171,19 @@ func recordBLE(db *sql.DB, name, addr string) error {
 	}
 	fmt.Println(time.Now().Format("15:04:05"), "recording over Bluetooth from", dev.Name)
 	recordSource(db, "ble", dev.Name)
+	setDaemonState("recording")
 	for {
 		time.Sleep(200 * time.Millisecond)
 		rec.flushIfDue()
 		mu.Lock()
-		stale := time.Since(lastData) > 10*time.Second
+		silent := time.Since(lastData)
 		mu.Unlock()
-		if stale {
+		if silent > 3*time.Second {
+			setDaemonState("connected, no data")
+		} else {
+			setDaemonState("recording")
+		}
+		if silent > 10*time.Second {
 			rec.flush()
 			return fmt.Errorf("no data for 10 s")
 		}
