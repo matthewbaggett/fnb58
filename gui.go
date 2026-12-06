@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"image/color"
 	"math"
 	"os"
 	"os/exec"
@@ -82,6 +83,13 @@ type guiApp struct {
 		from, to float64
 		events   []Event
 	}
+}
+
+// overlayColors are the colours of the injected feeds. The meter keeps the accent colour.
+var overlayColors = []color.Color{
+	color.NRGBA{0x8a, 0xb4, 0xf8, 0xff},
+	color.NRGBA{0xf2, 0xc9, 0x4c, 0xff},
+	color.NRGBA{0xc7, 0x92, 0xea, 0xff},
 }
 
 var presets = []struct {
@@ -251,6 +259,7 @@ func (g *guiApp) refresh() {
 	var data, dp, dn, act []GBucket
 	var resets []Event
 	var evs []Event
+	var ovCur, ovV []overlay
 	var err error
 	if !paused || g.last.data == nil || g.last.to != float64(end.UnixMicro())/1e6 || g.last.bucket != bucket.Seconds() {
 		data, err = queryGUI(g.db, from, end, bucket)
@@ -260,6 +269,14 @@ func (g *guiApp) refresh() {
 		evs = queryEventsSafe(g.db, from, end)
 		dp, dn, _ = queryAux(g.db, from, end, bucket)
 		act, resets, _ = queryBus(g.db, from, end, bucket)
+		for i, name := range extFeedNames(g.db, from, end, len(overlayColors)) {
+			if d, _ := extBuckets(g.db, name, "ma", from, end, bucket); len(d) > 0 {
+				ovCur = append(ovCur, overlay{name, overlayColors[i], d})
+			}
+			if d, _ := extBuckets(g.db, name, "v", from, end, bucket); len(d) > 0 {
+				ovV = append(ovV, overlay{name, overlayColors[i], d})
+			}
+		}
 	}
 
 	fyne.Do(func() {
@@ -285,6 +302,7 @@ func (g *guiApp) refresh() {
 		g.last.data, g.last.bucket = data, bucket.Seconds()
 		g.last.from, g.last.to, g.last.events = float64(from.UnixMicro())/1e6, float64(end.UnixMicro())/1e6, evs
 		g.stats(data, bucket.Seconds(), win)
+		g.current.overlays, g.voltage.overlays = ovCur, ovV
 		g.current.set(data, bucket.Seconds(), g.last.from, g.last.to, evs)
 		g.voltage.set(data, bucket.Seconds(), g.last.from, g.last.to, nil)
 		g.dlines.setPair(dp, dn, bucket.Seconds(), g.last.from, g.last.to, nil)

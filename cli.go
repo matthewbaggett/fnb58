@@ -76,6 +76,7 @@ func query(args []string) {
 	jsonOut := fs.String("json", "", "write buckets as JSON ('-' = stdout)")
 	csvOut := fs.String("csv", "", "write buckets as CSV ('-' = stdout)")
 	svgOut := fs.String("svg", "", "write a chart as SVG")
+	feed := fs.String("feed", "", "query an injected feed instead of the meter (see fnb58 feeds)")
 	fs.Parse(args)
 	db, err := openDB(*dbp)
 	must(err)
@@ -95,7 +96,12 @@ func query(args []string) {
 	default:
 		from = to.Add(-5 * time.Minute)
 	}
-	r, err := queryRange(db, from, to, *bucket)
+	var r *Result
+	if *feed != "" && *feed != reservedFeed {
+		r, err = queryRangeFeed(db, *feed, from, to, *bucket)
+	} else {
+		r, err = queryRange(db, from, to, *bucket)
+	}
 	must(err)
 	fmt.Fprintf(os.Stderr, "%s to %s: %d samples, avg %.0f mA, min %.0f, max %.0f, %.2f V\n", from.Format("15:04:05"), to.Format("15:04:05"), r.Samples, r.AvgMA, r.MinMA, r.MaxMA, r.AvgV)
 	out := func(p string) *os.File {

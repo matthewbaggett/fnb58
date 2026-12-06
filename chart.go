@@ -50,6 +50,26 @@ var (
 		true, 1, 2, colWarn}
 )
 
+// overlay is one injected feed on a chart.
+type overlay struct {
+	name string
+	col  color.Color
+	data []GBucket
+}
+
+// medianGap is the usual time between two buckets, in seconds.
+func medianGap(d []GBucket) float64 {
+	if len(d) < 2 {
+		return 0
+	}
+	g := make([]float64, 0, len(d)-1)
+	for i := 1; i < len(d); i++ {
+		g = append(g, d[i].T-d[i-1].T)
+	}
+	sort.Float64s(g)
+	return g[len(g)/2]
+}
+
 // chart draws one series over time, with a min/max band, a grid, local-time labels, event markers
 // and a hover read-out.
 type chart struct {
@@ -58,8 +78,9 @@ type chart struct {
 	s2       *series // optional second line, drawn over the first
 	data     []GBucket
 	data2    []GBucket
-	bucket   float64 // seconds
-	from, to float64 // unix seconds
+	overlays []overlay // extra feeds, drawn as lines over the meter
+	bucket   float64   // seconds
+	from, to float64   // unix seconds
 	events   []Event
 	hv       *hover
 	height   float32
@@ -183,6 +204,11 @@ func (r *chartRenderer) build() {
 	for _, b := range c.data {
 		lo, hi = math.Min(lo, c.s.lo(b)), math.Max(hi, c.s.hi(b))
 	}
+	for _, ov := range c.overlays {
+		for _, b := range ov.data {
+			lo, hi = math.Min(lo, c.s.avg(b)), math.Max(hi, c.s.avg(b))
+		}
+	}
 	if c.s2 != nil {
 		for _, b := range c.data2 {
 			lo, hi = math.Min(lo, c.s2.lo(b)), math.Max(hi, c.s2.hi(b))
@@ -240,7 +266,7 @@ func (r *chartRenderer) build() {
 
 	// Min/max band and the average line. A gap larger than three buckets breaks the line.
 	bw := math.Max(c.bucket/span*(px1-px0), 1)
-	drawSeries := func(s series, data []GBucket) {
+	drawSeries := func(s series, data []GBucket, maxGap float64) {
 		band := color.NRGBA{}
 		if cc, ok := s.color.(color.NRGBA); ok {
 			band = cc
@@ -265,17 +291,28 @@ func (r *chartRenderer) build() {
 				continue
 			}
 			y := yOf(s.avg(b))
-			// Break the line at a real gap. A slow source, such as Bluetooth at 10 samples each second,
+			// Break the line at a real gap. A slow source, such as Bluetooth at 10 readings each second,
 			// has buckets with no reading between two others, so the limit has a floor of 0.5 s.
-			if havePrev && b.T-prevT <= math.Max(c.bucket*3, 0.5) {
+			if havePrev && b.T-prevT <= maxGap {
 				line(prevX, prevY, x, y, s.color, 1.8)
 			}
 			prevX, prevY, prevT, havePrev = x, y, b.T, true
 		}
 	}
-	drawSeries(c.s, c.data)
+	meterGap := math.Max(c.bucket*3, 0.5)
+	drawSeries(c.s, c.data, meterGap)
 	if c.s2 != nil {
-		drawSeries(*c.s2, c.data2)
+		drawSeries(*c.s2, c.data2, meterGap)
+	}
+	for _, ov := range c.overlays {
+		flat := series{avg: c.s.avg, lo: c.s.avg, hi: c.s.avg, color: ov.col}
+		drawSeries(flat, ov.data, math.Max(meterGap, 3*medianGap(ov.data)))
+	}
+	if len(c.overlays) > 0 {
+		text("\u25cf meter", px0+10, py0+10, c.s.color, 11, fyne.TextAlignLeading)
+		for i, ov := range c.overlays {
+			text("\u25cf "+ov.name, px0+90+float64(i)*120, py0+10, ov.col, 11, fyne.TextAlignLeading)
+		}
 	}
 	if len(c.data) == 0 {
 		msg := "no samples in this range"
@@ -338,6 +375,11 @@ func (r *chartRenderer) build() {
 				if j := nearest(c.data2, c.hv.t); j >= 0 {
 					s = fmt.Sprintf("%s  %s %.*f V  %s %.*f V", time.Unix(int64(c.hv.t), 0).Format("15:04:05.0"),
 						c.s.name, c.s.decimals, c.s.avg(b), c.s2.name, c.s2.decimals, c.s2.avg(c.data2[j]))
+				}
+			}
+			for _, ov := range c.overlays {
+				if j := nearest(ov.data, c.hv.t); j >= 0 && math.Abs(ov.data[j].T-c.hv.t) < math.Max(c.bucket*3, 3*medianGap(ov.data)) {
+					s += fmt.Sprintf("  %s %.*f", ov.name, c.s.decimals, c.s.avg(ov.data[j]))
 				}
 			}
 			tw := float64(len(s))*6.8 + 16
