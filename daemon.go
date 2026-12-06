@@ -121,6 +121,8 @@ func daemon(args []string) {
 	must(err)
 	_, err = db.Exec(auxSchema)
 	must(err)
+	_, err = db.Exec(sourceSchema)
+	must(err)
 	if *transport == "usb" {
 		must(hid.Init())
 	}
@@ -150,6 +152,7 @@ func record(db *sql.DB) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	fmt.Println(time.Now().Format("15:04:05"), "recording")
+	recordSource(db, "usb", "FNB58 USB 2e3c:5558")
 	keep := time.Now()
 	buf := make([]byte, 64)
 	rec := newRecorder(db)

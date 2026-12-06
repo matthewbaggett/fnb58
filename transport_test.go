@@ -1,0 +1,119 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestChooseBucket(t *testing.T) {
+	cases := []struct {
+		win  time.Duration
+		hz   float64
+		want time.Duration
+	}{
+		{time.Hour, 100, 4500 * time.Millisecond},         // wide window: the width decides
+		{10 * time.Second, 100, 12500 * time.Microsecond}, // USB: 800 buckets
+		{10 * time.Second, 10, 100 * time.Millisecond},    // Bluetooth: one sample for each bucket
+		{time.Second, 100, 10 * time.Millisecond},         // never below 10 ms
+		{10 * time.Second, 0, 12500 * time.Microsecond},   // rate unknown
+	}
+	for _, c := range cases {
+		if got := chooseBucket(c.win, c.hz); got != c.want {
+			t.Errorf("chooseBucket(%v, %v) = %v, want %v", c.win, c.hz, got, c.want)
+		}
+	}
+}
+
+func TestInferTransport(t *testing.T) {
+	for hz, want := range map[float64]string{0: "", 10: "ble", 25: "ble", 100: "usb"} {
+		if got := inferTransport(hz); got != want {
+			t.Errorf("%v Hz: got %q", hz, got)
+		}
+	}
+}
+
+func TestSourceAndRate(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if tr, dev := querySource(db); tr != "" || dev != "" { // an older database has no table
+		t.Fatalf("source on old schema: %q %q", tr, dev)
+	}
+	if queryRate(db) != 0 {
+		t.Fatal("rate of an empty table is not 0")
+	}
+	db.Exec(sourceSchema)
+	recordSource(db, "usb", "old")
+	time.Sleep(2 * time.Millisecond)
+	recordSource(db, "ble", "FNB58-053261")
+	if tr, dev := querySource(db); tr != "ble" || dev != "FNB58-053261" {
+		t.Fatalf("newest source: %q %q", tr, dev)
+	}
+	t0 := time.Now().Add(-time.Minute).UnixMicro()
+	for i := 0; i < 100; i++ { // 10 samples each second
+		db.Exec("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)", t0+int64(i)*100000, 5.0, 80.0)
+	}
+	if hz := queryRate(db); hz < 9.5 || hz > 10.5 {
+		t.Fatalf("rate %v, want about 10", hz)
+	}
+}
+
+func TestDaemonCommand(t *testing.T) {
+	// USB: the program starts itself.
+	c, err := daemonCommand("usb", "darwin", false, "/x/fnb58", "", "/d/p.db", "FNB58", "")
+	if err != nil || c.Name != "/x/fnb58" || strings.Join(c.Args, " ") != "daemon -db /d/p.db" || c.Detached {
+		t.Fatalf("usb: %+v %v", c, err)
+	}
+	// Bluetooth in a build that has it: the program starts itself.
+	c, err = daemonCommand("ble", "linux", true, "/x/fnb58", "", "/d/p.db", "FNB58-053261", "")
+	if err != nil || c.Name != "/x/fnb58" || !strings.Contains(strings.Join(c.Args, " "), "-transport ble -ble-name FNB58-053261") || c.Detached {
+		t.Fatalf("ble: %+v %v", c, err)
+	}
+	// macOS without Bluetooth: through the app bundle, detached, with the address when given.
+	c, err = daemonCommand("ble", "darwin", false, "/x/fnb58", "/A/fnb58.app", "/d/p.db", "FNB58", "UUID-1")
+	want := "-n -a /A/fnb58.app --args daemon -transport ble -ble-name FNB58 -db /d/p.db -ble-addr UUID-1"
+	if err != nil || c.Name != "/usr/bin/open" || strings.Join(c.Args, " ") != want || !c.Detached {
+		t.Fatalf("bundle: %+v %v", c, err)
+	}
+	// Errors.
+	if _, err = daemonCommand("ble", "darwin", false, "/x/fnb58", "", "/d/p.db", "FNB58", ""); err == nil {
+		t.Error("no bundle: no error")
+	}
+	if _, err = daemonCommand("ble", "windows", false, "/x/fnb58", "", "/d/p.db", "FNB58", ""); err == nil {
+		t.Error("no Bluetooth on windows: no error")
+	}
+	if _, err = daemonCommand("wifi", "linux", true, "/x/fnb58", "", "/d/p.db", "FNB58", ""); err == nil {
+		t.Error("unknown transport: no error")
+	}
+}
+
+func TestFindApp(t *testing.T) {
+	has := func(set ...string) func(string) bool {
+		return func(p string) bool {
+			for _, s := range set {
+				if s == p {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	home := "/Users/me"
+	support := "/Users/me/Library/Application Support/fnb58/fnb58.app"
+	if got := findApp("", "/opt/x/fnb58", home, has(support)); got != support {
+		t.Errorf("support folder: %q", got)
+	}
+	if got := findApp("", "/opt/x/fnb58", home, has(support, "/opt/x/fnb58.app")); got != "/opt/x/fnb58.app" {
+		t.Errorf("next to the program must win: %q", got)
+	}
+	if got := findApp("/custom.app", "/opt/x/fnb58", home, has(support, "/custom.app")); got != "/custom.app" {
+		t.Errorf("the setting must win: %q", got)
+	}
+	if got := findApp("/missing.app", "/opt/x/fnb58", home, has()); got != "" {
+		t.Errorf("nothing exists: %q", got)
+	}
+}

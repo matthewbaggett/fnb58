@@ -19,6 +19,9 @@ import (
 	"tinygo.org/x/bluetooth"
 )
 
+// haveBLE tells whether this build has Bluetooth.
+const haveBLE = true
+
 // scanBLE does a passive scan: it listens for advertisements and connects to nothing.
 func scanBLE(d time.Duration) ([]seenDevice, error) {
 	ad := bluetooth.DefaultAdapter
@@ -167,6 +170,7 @@ func recordBLE(db *sql.DB, name, addr string) error {
 		return err
 	}
 	fmt.Println(time.Now().Format("15:04:05"), "recording over Bluetooth from", dev.Name)
+	recordSource(db, "ble", dev.Name)
 	for {
 		time.Sleep(200 * time.Millisecond)
 		rec.flushIfDue()
