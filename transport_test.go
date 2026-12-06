@@ -175,7 +175,7 @@ func TestRefreshInterval(t *testing.T) {
 	cases := []struct {
 		win, cost, want time.Duration
 	}{
-		{10 * time.Second, 0, 100 * ms},       // a short window is limited by the floor
+		{10 * time.Second, 0, 100 * ms},       // a short window gets the floor
 		{time.Minute, 0, 100 * ms},            // 1 min moves one pixel in 55 ms: still the floor
 		{5 * time.Minute, 0, 272 * ms},        // 5 min: one pixel in 272 ms
 		{time.Hour, 0, 3 * time.Second},       // a long window needs few refreshes

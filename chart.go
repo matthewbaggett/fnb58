@@ -113,8 +113,8 @@ func (c *chart) CreateRenderer() fyne.WidgetRenderer {
 	return r
 }
 
-// hoverRefresh redraws the objects only: the grid, the markers and the crosshair. The plot image stays as it is,
-// so a mouse move does not paint it again.
+// hoverRefresh redraws the objects only: the grid, the markers, and the crosshair. The plot image stays the same,
+// so a mouse move doesn't paint it again.
 func (c *chart) hoverRefresh() {
 	if c.rend != nil {
 		c.rend.build()
@@ -236,7 +236,7 @@ func (r *chartRenderer) paint(w, h int) image.Image {
 }
 
 // strokeRun draws a polyline of the given width in pixels, with anti-aliased edges. Each segment is a
-// rectangle that is a half width longer at both ends, so the joins have no notch. All rectangles have the
+// rectangle that's a half width longer at both ends, so the joins have no notch. All rectangles have the
 // same winding, so where they overlap the coverage stays at full.
 func strokeRun(img *image.RGBA, clip image.Rectangle, pts [][2]float64, width float64, col color.Color) {
 	if len(pts) < 2 {
@@ -281,7 +281,7 @@ func (r *chartRenderer) Layout(s fyne.Size)           { r.size = s; r.build() }
 func (r *chartRenderer) Refresh() {
 	r.build()
 	if r.raster != nil {
-		r.raster.Refresh() // paint the new data. Layout does not ask for a repaint, or the two would loop
+		r.raster.Refresh() // paint the new data. Layout doesn't ask for a repaint, or the two would loop
 	}
 	canvasRefresh(r.c)
 }
@@ -414,7 +414,7 @@ func (r *chartRenderer) build() {
 	bw := math.Max(c.bucket/span*(px1-px0), 1)
 	meterGap := math.Max(c.bucket*3, 0.5)
 	pd := plotData{px0: px0, px1: px1, py0: py0, py1: py1, lo: lo, hi: hi, from: c.from, span: span, bucket: c.bucket, bw: bw}
-	// A span with no data is shaded, so a missing meter isn't mistaken for zero.
+	// Shade each span with no data, so a missing meter isn't mistaken for zero.
 	for _, gp := range findGaps(c.data, c.bucket, meterGap, math.Max(meterGap, 5), c.to) {
 		x0, x1 := math.Max(xOf(gp[0]), px0), math.Min(xOf(gp[1]), px1)
 		if x1-x0 < 2 {
@@ -439,8 +439,7 @@ func (r *chartRenderer) build() {
 	}
 	r.raster.Resize(r.size)
 	r.raster.Move(fyne.NewPos(0, 0))
-	// The raster sits above the panel background and below the grid labels, which were added first. Move it
-	// to the front of the objects that follow the background.
+	// The raster goes right after the panel background. The grid and the labels then draw on top of it.
 	r.objs = append(r.objs[:1], append([]fyne.CanvasObject{r.raster}, r.objs[1:]...)...)
 
 	if len(c.overlays) > 0 {

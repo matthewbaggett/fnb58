@@ -77,7 +77,7 @@ type guiApp struct {
 
 	refreshMu  sync.Mutex // one refresh at a time
 	lastFull   time.Time  // when the last full refresh ended
-	lastSample time.Time  // the newest sample that it showed
+	lastSample time.Time  // the newest reading that it showed
 	lastCost   time.Duration
 	force      atomic.Bool // a window or pause change asks for a refresh
 
@@ -252,7 +252,7 @@ func refreshInterval(win, lastCost time.Duration) time.Duration {
 	return iv
 }
 
-// maybeRefresh runs every 50 ms. Looking for a new sample costs almost nothing, so it refreshes the window
+// maybeRefresh runs every 50 ms. Looking for a new reading costs almost nothing, so it refreshes the window
 // when there is new data and the interval has passed. With no new data it still refreshes once each second,
 // so the time axis moves and a missing meter shows.
 func (g *guiApp) maybeRefresh() {
