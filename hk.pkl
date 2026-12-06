@@ -1,0 +1,157 @@
+/// Git hooks for fnb58, run by hk (https://hk.jdx.dev) and pinned in mise.toml.
+///
+///     mise install        # the tools
+///     mise run hooks      # install the hooks, once for each clone
+///     mise run check      # every step by hand, on the whole tree
+///     mise run fix        # gofmt, on the whole tree
+///
+///   pre-commit  lints the staged files.
+///   pre-push    lints what the branch adds, then runs the tests.
+///
+/// Two choices are deliberate:
+///
+///  1. Nothing stashes. hk's default would run `git stash` around each hook. The stash stack is shared
+///     by every worktree and every session, so an automatic stash is a hazard. `pre-commit` checks the
+///     tree as it stands. When a step fails on something that a fixer can fix, run `mise run fix`
+///     and stage the result.
+///  2. A lint reports only what the change adds. golangci-lint runs with `--new-from-rev` for the
+///     commit and `--new-from-merge-base` for the push, so old findings never block a change. The
+///     prose lint runs on the lines that a change touches, as agent-standards asks.
+amends "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Config.pkl"
+
+min_hk_version = "2.15.0"
+
+/// Report every failure instead of stopping at the first, so one run shows everything to fix.
+fail_fast = false
+
+/// Not ours to lint: the shared standards, and the links that the installer makes into them.
+exclude = List(".claude", "bin", "site", "docs/images")
+
+// ---------------------------------------------------------------------------
+// Go
+// ---------------------------------------------------------------------------
+
+local gofmt = new Step {
+    glob = "*.go"
+    check = "files=$(gofmt -l {{files}}); if [ -n \"$files\" ]; then echo \"not formatted:\"; echo \"$files\"; echo \"fix: mise run fix\"; exit 1; fi"
+    fix = "gofmt -w {{files}}"
+}
+
+/// `go vet` reads whole packages, so it takes no file list. The second run builds with the Bluetooth tag,
+/// because the default macOS build leaves Bluetooth out and its files would never be checked.
+local govet = new Step {
+    glob = List("*.go", "go.mod", "go.sum")
+    check = "go vet ./... && go vet -tags ble ./..."
+}
+
+/// Only what the change adds. `--new-from-rev=HEAD` is the uncommitted change.
+local golangciCommit = new Step {
+    glob = List("*.go", "go.mod", ".golangci.yml")
+    check = "golangci-lint run --new-from-rev=HEAD ./..."
+}
+
+/// Only what the branch adds, against where it left main.
+local golangciPush = new Step {
+    glob = List("*.go", "go.mod", ".golangci.yml")
+    check = "golangci-lint run --new-from-merge-base=origin/main ./..."
+}
+
+/// The unit tests. They need no meter, no Bluetooth, and no display.
+local gotest = new Step {
+    glob = List("*.go", "go.mod", "go.sum")
+    check = "go test ./..."
+}
+
+// ---------------------------------------------------------------------------
+// Scripts, workflows, and prose
+// ---------------------------------------------------------------------------
+
+local shellcheck = new Step {
+    glob = "*.sh"
+    check = "shellcheck {{files}}"
+}
+
+local actionlint = new Step {
+    glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+    check = "actionlint {{files}}"
+}
+
+/// Every project runs the vcs binary. mise installs it.
+local vcsInstalled = new Step {
+    check = "command -v vcs >/dev/null || { echo 'vcs is missing. Run: mise install' >&2; exit 1; }"
+}
+
+/// ASD-STE100 over the Markdown that a change touches. The script picks the lines itself. Needs `php` and
+/// `vale` on PATH. `--staged` reads the index, which is what the commit records.
+local proseStaged = new Step {
+    // Code files too, because the lint reads the comments of source files with --code.
+    glob = List("*.md", "*.go")
+    check = "php bin/lint-prose-quality.php --code --base HEAD --staged"
+}
+
+local prosePush = new Step {
+    glob = List("*.md", "*.go")
+    check = "php bin/lint-prose-quality.php --code --base \"${BASE_SHA:-origin/main}\""
+}
+
+/// The shared standards must be wired: the submodule, the links, and the stamp.
+local wiring = new Step {
+    check = "env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE .claude/check-wiring.sh --ci"
+}
+
+/// No AI-attribution line in a commit message. It reads the messages in a range, so it can only run once a
+/// commit exists: at push, never at commit.
+local attribution = new Step {
+    check = "./scripts/lint-commit-attribution.sh"
+}
+
+local fastStaged = new Mapping<String, Step> {
+    ["vcs-installed"] = vcsInstalled
+    ["gofmt"] = gofmt
+    ["govet"] = govet
+    ["golangci-lint"] = golangciCommit
+    ["shellcheck"] = shellcheck
+    ["actionlint"] = actionlint
+    ["prose"] = proseStaged
+}
+
+local prePush = new Mapping<String, Step> {
+    ["vcs-installed"] = vcsInstalled
+    ["gofmt"] = gofmt
+    ["govet"] = govet
+    ["golangci-lint"] = golangciPush
+    ["tests"] = gotest
+    ["shellcheck"] = shellcheck
+    ["actionlint"] = actionlint
+    ["prose"] = prosePush
+    ["wiring"] = wiring
+    ["attribution"] = attribution
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = false
+        stash = "none"
+        steps = fastStaged
+    }
+
+    ["pre-push"] {
+        fix = false
+        stash = "none"
+        steps = prePush
+    }
+
+    // `hk check`: every step, as the push runs them. `mise run check` calls it with `--all`.
+    ["check"] {
+        steps = prePush
+    }
+
+    // `hk fix`: gofmt is the only step that rewrites a file.
+    ["fix"] {
+        fix = true
+        stash = "none"
+        steps {
+            ["gofmt"] = gofmt
+        }
+    }
+}
