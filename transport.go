@@ -1,0 +1,128 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"time"
+)
+
+// sourceSchema records which transport and device a recorder used. The window shows it. Only a daemon
+// creates the table, and an older database has none, so readers must cope with a missing table.
+const sourceSchema = `CREATE TABLE IF NOT EXISTS source (t_us INTEGER NOT NULL, transport TEXT NOT NULL, device TEXT);`
+
+// recordSource notes that a recorder started on a transport, for example ("ble", "FNB58-053261").
+func recordSource(db *sql.DB, transport, device string) {
+	_, err := db.Exec("INSERT INTO source(t_us,transport,device) VALUES(?,?,?)", time.Now().UnixMicro(), transport, device)
+	dbWarn("record the source", err)
+}
+
+// querySource returns the transport and device of the newest recorder start. Both are empty when the
+// database has no such row.
+func querySource(db *sql.DB) (transport, device string) {
+	var d sql.NullString
+	if err := db.QueryRow(`SELECT transport, device FROM source ORDER BY t_us DESC LIMIT 1`).Scan(&transport, &d); err != nil {
+		return "", ""
+	}
+	return transport, d.String
+}
+
+// queryRate estimates the rate in readings each second from the newest 5 seconds of data. It
+// returns 0 when there are too few samples.
+func queryRate(db *sql.DB) float64 {
+	var n int
+	var lo, hi sql.NullInt64
+	err := db.QueryRow(`SELECT COUNT(*), MIN(t_us), MAX(t_us) FROM samples
+WHERE t_us > (SELECT MAX(t_us) FROM samples) - 5000000`).Scan(&n, &lo, &hi)
+	if err != nil || n < 3 || !lo.Valid || hi.Int64 <= lo.Int64 {
+		return 0
+	}
+	return float64(n-1) / (float64(hi.Int64-lo.Int64) / 1e6)
+}
+
+// inferTransport guesses the transport from the rate. USB gives 100 readings each second and
+// Bluetooth gives about 10.
+func inferTransport(hz float64) string {
+	switch {
+	case hz <= 0:
+		return ""
+	case hz < 40:
+		return "ble"
+	}
+	return "usb"
+}
+
+func transportLabel(t string) string {
+	switch t {
+	case "ble":
+		return "Bluetooth"
+	case "usb":
+		return "USB"
+	}
+	return ""
+}
+
+// chooseBucket picks the bucket for a graph. About 800 buckets fit the width. A bucket shorter than the
+// time between two samples would leave empty buckets and make the line and the charge sum wrong, so the
+// bucket is never shorter than that.
+func chooseBucket(win time.Duration, hz float64) time.Duration {
+	b := win / 800
+	if hz > 0 {
+		if iv := time.Duration(float64(time.Second) / hz); iv > b {
+			b = iv
+		}
+	}
+	if b < 10*time.Millisecond {
+		b = 10 * time.Millisecond
+	}
+	return b
+}
+
+// daemonCmd is a command that starts a recorder.
+type daemonCmd struct {
+	Name     string
+	Args     []string
+	Detached bool // the process outlives this one, so it isn't a child to stop
+}
+
+// daemonCommand builds the command that starts a recorder for a transport. On macOS a build without
+// Bluetooth starts the recorder through the app bundle, because only the bundle has the Bluetooth
+// permission text. `open` starts the app as its own responsible app.
+func daemonCommand(transport, goos string, haveBLE bool, exe, app, db, bleName, bleAddr string) (daemonCmd, error) {
+	switch transport {
+	case "usb":
+		return daemonCmd{Name: exe, Args: []string{"daemon", "-db", db}}, nil
+	case "ble":
+		args := []string{"daemon", "-transport", "ble", "-ble-name", bleName, "-db", db}
+		if bleAddr != "" {
+			args = append(args, "-ble-addr", bleAddr)
+		}
+		if haveBLE {
+			return daemonCmd{Name: exe, Args: args}, nil
+		}
+		if goos != "darwin" {
+			return daemonCmd{}, fmt.Errorf("this build has no Bluetooth")
+		}
+		if app == "" {
+			return daemonCmd{}, fmt.Errorf("no fnb58.app found. Run scripts/macos-ble-app.sh, or set FNB58_APP")
+		}
+		return daemonCmd{Name: "/usr/bin/open", Args: append([]string{"-n", "-a", app, "--args"}, args...), Detached: true}, nil
+	}
+	return daemonCmd{}, fmt.Errorf("unknown transport %q", transport)
+}
+
+// findApp looks for the macOS app bundle that has Bluetooth: the FNB58_APP setting, next to the program,
+// in the application support folder, then in /Applications. exists tells whether a path exists.
+func findApp(env, exe, home string, exists func(string) bool) string {
+	for _, p := range []string{
+		env,
+		filepath.Join(filepath.Dir(exe), "fnb58.app"),
+		filepath.Join(home, "Library", "Application Support", "fnb58", "fnb58.app"),
+		"/Applications/fnb58.app",
+	} {
+		if p != "" && exists(p) {
+			return p
+		}
+	}
+	return ""
+}

@@ -265,7 +265,9 @@ func (r *chartRenderer) build() {
 				continue
 			}
 			y := yOf(s.avg(b))
-			if havePrev && b.T-prevT <= c.bucket*3 {
+			// Break the line at a real gap. A slow source, such as Bluetooth at 10 samples each second,
+			// has buckets with no reading between two others, so the limit has a floor of 0.5 s.
+			if havePrev && b.T-prevT <= math.Max(c.bucket*3, 0.5) {
 				line(prevX, prevY, x, y, s.color, 1.8)
 			}
 			prevX, prevY, prevT, havePrev = x, y, b.T, true
@@ -287,15 +289,19 @@ func (r *chartRenderer) build() {
 		text("\u25cf "+c.s2.name, px1-60, py0+10, c.s2.color, 11, fyne.TextAlignLeading)
 	}
 
-	// Event markers.
+	// Event markers. Each label goes in the first lane whose last label has ended, so labels of events
+	// that are close in time don't overlap. When no lane is free, the label doesn't show, and only the
+	// line does.
 	if c.showEv {
-		for i, e := range c.events {
+		const lanes = 4
+		var laneEnd [lanes]float64
+		for _, e := range c.events {
 			x := xOf(e.T)
 			if x < px0 || x > px1 {
 				continue
 			}
 			col := color.Color(colMuted)
-			label := fmt.Sprintf("%s %.0f→%.0f", e.Kind, e.FromMA, e.ToMA)
+			label := fmt.Sprintf("%s %.0f\u2192%.0f", e.Kind, e.FromMA, e.ToMA)
 			switch {
 			case e.Kind == "mark":
 				col, label = colAccent, "mark: "+e.Note
@@ -303,7 +309,15 @@ func (r *chartRenderer) build() {
 				col, label = colWarn, "USB "+strings.TrimPrefix(e.Kind, "usb_")
 			}
 			line(x, py0, x, py1, col, 1)
-			text(label, math.Min(x+4, px1-float64(len(label))*6.6), py0+8+float64(i%3)*13, col, 11, fyne.TextAlignLeading)
+			w := float64(len([]rune(label)))*6.8 + 8
+			tx := math.Min(x+4, px1-w)
+			for l := 0; l < lanes; l++ {
+				if tx >= laneEnd[l] {
+					text(label, tx, py0+8+float64(l)*13, col, 11, fyne.TextAlignLeading)
+					laneEnd[l] = tx + w
+					break
+				}
+			}
 		}
 	}
 

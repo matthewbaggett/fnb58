@@ -158,6 +158,12 @@ open -W -n -a dist/fnb58.app --stdout "$PWD/scan.txt" --stderr "$PWD/scan.err" -
 
 Linux uses BlueZ and Windows uses the system Bluetooth service. Both builds include Bluetooth.
 
+### Bluetooth in the window
+
+The window shows where the data comes from, for example `Bluetooth · FNB58-053261 · 10 Hz`. The daemon writes a row to the `source` table when it connects. For an older recorder, the window guesses from the rate of the readings.
+
+When no data arrives, the window shows **Start recording** and a choice of `Bluetooth` or `USB`. The default is Bluetooth. Flags of `fnb58 gui`: `-transport ble|usb`, `-ble-name`, `-ble-addr`. In a macOS build without Bluetooth, Start recording starts the recorder through the app bundle (`fnb58.app` next to the program, in `~/Library/Application Support/fnb58`, in `/Applications`, or the path in `FNB58_APP`). That recorder keeps running after you close the window. The graphs use buckets that are never shorter than the time between two readings. So the 10 Hz Bluetooth stream draws as one clean line, and the charge and energy sums stay right.
+
 ## D+ and D-, and bus activity
 
 The meter reports the voltage on the two USB data lines. It does not show packets. The meter samples 100 times each second, and USB signals are millions of times faster. The window can show the state of the bus, not its content:
@@ -182,8 +188,9 @@ SQLite, WAL mode. Times are microseconds since the Unix epoch.
 | `samples` | `t_us INTEGER`, `v REAL` (volts), `ma REAL` (milliamps) |
 | `events` | `t_us INTEGER`, `kind TEXT`, `from_ma REAL`, `to_ma REAL`, `note TEXT` |
 | `aux` | `t_us INTEGER`, `dp REAL` (volts), `dn REAL` (volts), `temp_c REAL`. One row for each sample |
+| `source` | `t_us INTEGER`, `transport TEXT` (`usb` or `ble`), `device TEXT`. One row each time a recorder connects |
 
-`samples` and `events` are the same as in earlier versions. Only the daemon creates `aux`. Old databases work without it, and the window then shows `not recorded`.
+`samples` and `events` are the same as in earlier versions. Only the daemon creates `aux` and `source`. Old databases work without it, and the window then shows `not recorded`.
 
 ## Protocol notes
 

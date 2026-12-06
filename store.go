@@ -250,7 +250,7 @@ func queryBus(db *sql.DB, from, to time.Time, bucket time.Duration) (act []GBuck
 	rows, err := db.Query(`WITH s AS (
   SELECT t_us, dp, dn, LAG(dp) OVER (ORDER BY t_us) AS pdp, LAG(dn) OVER (ORDER BY t_us) AS pdn
   FROM aux WHERE t_us>=? AND t_us<?)
-SELECT (t_us/?)*? AS b, AVG(ABS(dp-pdp)+ABS(dn-pdn))*1000, COUNT(pdp) FROM s GROUP BY b ORDER BY b`, from.UnixMicro(), to.UnixMicro(), bu, bu)
+SELECT (t_us/?)*? AS b, COALESCE(AVG(ABS(dp-pdp)+ABS(dn-pdn)),0)*1000, COUNT(pdp) FROM s GROUP BY b ORDER BY b`, from.UnixMicro(), to.UnixMicro(), bu, bu)
 	if err != nil {
 		return nil, nil, nil // no aux table
 	}
@@ -261,6 +261,9 @@ SELECT (t_us/?)*? AS b, AVG(ABS(dp-pdp)+ABS(dn-pdn))*1000, COUNT(pdp) FROM s GRO
 		if err := rows.Scan(&b, &j, &n); err != nil {
 			rows.Close()
 			return nil, nil, err
+		}
+		if n == 0 {
+			continue // the first reading of the range has no neighbour to compare with
 		}
 		act = append(act, GBucket{T: float64(b) / 1e6, AvgV: j, MaxV: j, N: n})
 	}

@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
 	"time"
 
@@ -58,13 +59,20 @@ type guiApp struct {
 	endAt  time.Time // frozen end of the range while paused
 	hv     *hover
 
-	mu      sync.Mutex
-	child   *exec.Cmd
-	childOK string
+	// How Start recording works.
+	transport string // ble or usb
+	bleName   string
+	bleAddr   string
+
+	mu        sync.Mutex
+	child     *exec.Cmd
+	childOK   string
+	startedAt time.Time
 
 	cV, cMA, cW, cAh, cWh, cDP, cDN, cT, cMin, cAvg, cMax *card
 	current, voltage, dlines, bus                         *chart
-	status                                                *canvas.Text
+	status, src                                           *canvas.Text
+	transportSel                                          *widget.Select
 	dot                                                   *canvas.Circle
 	startBtn, pauseBtn                                    *widget.Button
 	winBtns                                               map[time.Duration]*widget.Button
@@ -85,11 +93,17 @@ func gui(args []string) {
 	fs := flag.NewFlagSet("gui", flag.ExitOnError)
 	dbp := fs.String("db", defaultDB(), "SQLite file")
 	window := fs.Float64("window", 60, "graph window, seconds")
+	transport := fs.String("transport", "ble", "what Start recording starts: ble or usb")
+	bleName := fs.String("ble-name", "FNB58", "ble: part of the Bluetooth name of the meter")
+	bleAddr := fs.String("ble-addr", "", "ble: exact device address (a UUID on macOS)")
 	fs.Parse(args)
+	if *transport != "ble" && *transport != "usb" {
+		must(fmt.Errorf("unknown -transport %q (use ble or usb)", *transport))
+	}
 	db, err := openReadOnly(*dbp)
 	must(err)
 
-	g := &guiApp{db: db, path: *dbp, window: time.Duration(*window * float64(time.Second)), winBtns: map[time.Duration]*widget.Button{}}
+	g := &guiApp{db: db, path: *dbp, transport: *transport, bleName: *bleName, bleAddr: *bleAddr, window: time.Duration(*window * float64(time.Second)), winBtns: map[time.Duration]*widget.Button{}}
 	a := app.New()
 	a.Settings().SetTheme(darkTheme{})
 	w := a.NewWindow("FNB58 power meter")
@@ -146,6 +160,14 @@ func (g *guiApp) build() fyne.CanvasObject {
 	g.dot = canvas.NewCircle(colMuted)
 	g.status = canvas.NewText("waiting for data", colMuted)
 	g.status.TextSize = 12
+	g.src = canvas.NewText("", colMuted)
+	g.src.TextSize = 12
+	g.src.TextStyle = fyne.TextStyle{Monospace: true}
+	g.transportSel = widget.NewSelect([]string{"Bluetooth", "USB"}, func(s string) {
+		g.transport = map[string]string{"Bluetooth": "ble", "USB": "usb"}[s]
+	})
+	g.transportSel.SetSelected(transportLabel(g.transport))
+	g.transportSel.Hide()
 
 	for _, p := range presets {
 		p := p
@@ -157,7 +179,7 @@ func (g *guiApp) build() fyne.CanvasObject {
 	g.startBtn.Importance = widget.HighImportance
 	g.startBtn.Hide()
 
-	bar := container.NewHBox(title, layout.NewSpacer(), container.NewCenter(container.NewGridWrap(fyne.NewSize(10, 10), g.dot)), g.status, g.startBtn, layout.NewSpacer())
+	bar := container.NewHBox(title, layout.NewSpacer(), container.NewCenter(container.NewGridWrap(fyne.NewSize(10, 10), g.dot)), g.status, g.src, g.transportSel, g.startBtn, layout.NewSpacer())
 	for _, p := range presets {
 		bar.Add(g.winBtns[p.d])
 	}
@@ -220,9 +242,11 @@ func (g *guiApp) refresh() {
 	}
 	win := g.window
 	from := end.Add(-win)
-	bucket := win / 800
-	if bucket < 10*time.Millisecond {
-		bucket = 10 * time.Millisecond
+	hz := queryRate(g.db)
+	bucket := chooseBucket(win, hz)
+	srcTr, srcDev := querySource(g.db)
+	if srcTr == "" {
+		srcTr = inferTransport(hz) // an older recorder wrote no source row
 	}
 	var data, dp, dn, act []GBucket
 	var resets []Event
@@ -240,6 +264,7 @@ func (g *guiApp) refresh() {
 
 	fyne.Do(func() {
 		g.showStatus(l, running)
+		g.showSource(srcTr, srcDev, hz, running)
 		if l.Present {
 			g.cV.set(fmt.Sprintf("%.3f", l.V), "V")
 			g.cMA.set(fmt.Sprintf("%.0f", l.MA), "mA")
@@ -275,13 +300,14 @@ func queryEventsSafe(db *sql.DB, from, to time.Time) []Event {
 func (g *guiApp) showStatus(l latest, running bool) {
 	g.mu.Lock()
 	msg := g.childOK
-	started := g.child != nil
+	started := g.child != nil || time.Since(g.startedAt) < 20*time.Second
 	g.mu.Unlock()
 	switch {
 	case running:
 		g.dot.FillColor = colAccent
 		g.status.Text = "recording · " + l.T.Format("15:04:05")
 		g.startBtn.Hide()
+		g.transportSel.Hide()
 	case !l.Present:
 		g.dot.FillColor = colWarn
 		g.status.Text = "no data yet"
@@ -294,6 +320,7 @@ func (g *guiApp) showStatus(l latest, running bool) {
 			g.status.Text += " · starting recorder" + msg
 		} else {
 			g.startBtn.Show()
+			g.transportSel.Show()
 		}
 	}
 	g.dot.Refresh()
@@ -324,30 +351,63 @@ func (g *guiApp) stats(data []GBucket, bucketSec float64, win time.Duration) {
 	g.cMax.set(fmt.Sprintf("%.0f", maxMA), "mA")
 }
 
-// startDaemon launches `fnb58 daemon` as a child process. The GUI stops it again when it closes.
+// startDaemon starts a recorder for the chosen transport. A recorder that this process starts directly is
+// a child, and the window stops it when it closes. On macOS a build without Bluetooth starts the recorder
+// through the app bundle, and that recorder keeps running after the window closes.
 func (g *guiApp) startDaemon() {
 	exe, err := os.Executable()
 	if err != nil {
 		g.setChildMsg(": " + err.Error())
 		return
 	}
-	cmd := exec.Command(exe, "daemon", "-db", g.path)
+	home, _ := os.UserHomeDir()
+	app := findApp(os.Getenv("FNB58_APP"), exe, home, func(p string) bool { _, err := os.Stat(p); return err == nil })
+	dc, err := daemonCommand(g.transport, runtime.GOOS, haveBLE, exe, app, g.path, g.bleName, g.bleAddr)
+	if err != nil {
+		g.setChildMsg(": " + err.Error())
+		return
+	}
+	cmd := exec.Command(dc.Name, dc.Args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		g.setChildMsg(": " + err.Error())
 		return
 	}
 	g.mu.Lock()
-	g.child = cmd
+	g.startedAt = time.Now()
 	g.childOK = ""
+	if !dc.Detached {
+		g.child = cmd
+	}
 	g.mu.Unlock()
 	g.startBtn.Hide()
+	g.transportSel.Hide()
 	go func() {
 		cmd.Wait()
 		g.mu.Lock()
-		g.child, g.childOK = nil, ""
+		if g.child == cmd {
+			g.child = nil
+		}
 		g.mu.Unlock()
 	}()
+}
+
+// showSource shows the transport, the device, and the rate in the header.
+func (g *guiApp) showSource(transport, device string, hz float64, running bool) {
+	s := transportLabel(transport)
+	if device != "" {
+		s += " \u00b7 " + device
+	}
+	if hz > 0 && running {
+		s += fmt.Sprintf(" \u00b7 %.0f Hz", hz)
+	}
+	g.src.Text = s
+	if running {
+		g.src.Color = colText
+	} else {
+		g.src.Color = colMuted
+	}
+	g.src.Refresh()
 }
 
 func (g *guiApp) setChildMsg(m string) {

@@ -272,3 +272,31 @@ func TestQueryBus(t *testing.T) {
 		t.Fatalf("old schema: %v %v %v", a, r, err)
 	}
 }
+
+// A slow source, such as Bluetooth at 10 readings each second, leaves buckets with one reading. The first
+// reading of the range has no neighbour, and its bucket used to make the whole query fail.
+func TestQueryBusSlowSource(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(auxSchema); err != nil {
+		t.Fatal(err)
+	}
+	t0 := (time.Now().Add(-time.Minute).UnixMicro() / 1e6) * 1e6
+	for i := 0; i < 100; i++ {
+		if _, err := db.Exec("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)", t0+int64(i)*100000, 0.01, 0.07, 28.0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act, _, err := queryBus(db, time.UnixMicro(t0), time.UnixMicro(t0+10e6), 75*time.Millisecond)
+	if err != nil || len(act) == 0 {
+		t.Fatalf("buckets %d, err %v", len(act), err)
+	}
+	for _, b := range act {
+		if b.AvgV != 0 {
+			t.Fatalf("a steady line has activity %v", b.AvgV)
+		}
+	}
+}
