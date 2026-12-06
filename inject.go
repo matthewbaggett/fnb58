@@ -23,7 +23,7 @@ const extSchema = `CREATE TABLE IF NOT EXISTS ext (t_us INTEGER NOT NULL, feed T
 CREATE INDEX IF NOT EXISTS ext_feed_t ON ext(feed, t_us);
 CREATE INDEX IF NOT EXISTS ext_t ON ext(t_us);`
 
-// reservedFeed is the name of the meter in `query -feed`. An injected feed cannot use it.
+// reservedFeed is the name of the meter in `query -feed`. An injected feed can't use it.
 const reservedFeed = "meter"
 
 type extSample struct {
@@ -49,9 +49,9 @@ func validFeedName(s string) error {
 	return nil
 }
 
-// toMicros turns a time value into microseconds since the Unix epoch. unit is auto, s, ms, us, or ns.
+// toMicros turns a time value into microseconds since the Unix epoch. The unit is `auto`, `s`, `ms`, `us`, or `ns`.
 // With auto, the size of the number decides: seconds below 1e11, milliseconds below 1e14, microseconds
-// below 1e17, and nanoseconds above.
+// below 1e17, and nanoseconds at or past that.
 func toMicros(v float64, unit string) (int64, error) {
 	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		return 0, fmt.Errorf("bad time %v", v)
@@ -99,7 +99,7 @@ func nullable(s string) (sql.NullFloat64, error) {
 //	csv:   v,ma        or   t,v,ma           (an empty field is a missing value)
 //	json:  {"t":1.7e9,"v":5.01,"ma":120.5}   (t is optional. "a" in amps works instead of "ma")
 //
-// A line with no time gets the arrival time. offset is added to every time, to correct a clock that
+// A line with no time gets the arrival time. The offset shifts every time, to correct a clock that
 // runs early or late.
 func parseFeedLine(line, format, unit string, now time.Time, offset time.Duration) (s extSample, ok bool, err error) {
 	line = strings.TrimSpace(line)
@@ -199,13 +199,13 @@ func insertExt(db *sql.DB, feed string, batch []extSample) error {
 	}
 	st, err := tx.Prepare("INSERT INTO ext(t_us,feed,v,ma) VALUES(?,?,?,?)")
 	if err != nil {
-		tx.Rollback()
+		_ = tx.Rollback()
 		return err
 	}
 	defer st.Close()
 	for _, s := range batch {
 		if _, err := st.Exec(s.T, feed, s.V, s.MA); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 	}
@@ -247,7 +247,7 @@ func streamFeed(db *sql.DB, feed string, r io.Reader, format, unit string, offse
 		}
 	}
 	if err := sc.Err(); err != nil {
-		flush()
+		_ = flush()
 		return stored, bad, err
 	}
 	return stored, bad, flush()
@@ -266,7 +266,7 @@ func inject(args []string) {
 	at := fs.String("at", "", "one reading: time (default now): HH:MM[:SS], RFC3339 or unix seconds")
 	flushEvery := fs.Duration("flush", 500*time.Millisecond, "write a batch at least this often")
 	quiet := fs.Bool("q", false, "no summary")
-	fs.Parse(args)
+	_ = fs.Parse(args) // the flag set exits on an error
 	must(validFeedName(*feed))
 	db, err := openDB(*dbp)
 	must(err)
@@ -341,13 +341,13 @@ func feeds(args []string) {
 	fs := flag.NewFlagSet("feeds", flag.ExitOnError)
 	dbp := fs.String("db", defaultDB(), "SQLite file")
 	asJSON := fs.Bool("json", false, "JSON output")
-	fs.Parse(args)
+	_ = fs.Parse(args) // the flag set exits on an error
 	db, err := openDB(*dbp)
 	must(err)
 	list, err := queryFeeds(db)
 	must(err)
 	if *asJSON {
-		json.NewEncoder(os.Stdout).Encode(list)
+		must(json.NewEncoder(os.Stdout).Encode(list))
 		return
 	}
 	for _, f := range list {

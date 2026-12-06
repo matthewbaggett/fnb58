@@ -190,12 +190,12 @@ fnb58 query -feed rail-3v3 -last 5m -bucket 1s -csv -
 | JSON | `{"t":1796591410.25,"v":3.29,"ma":41.5}`. `"a"` in amps works instead of `"ma"` |
 
 - A line with no time gets the time it arrives. A time can be in seconds, milliseconds, microseconds, or nanoseconds. `-t-unit auto` picks from the size of the number.
-- `-offset` is added to every time. Use it for a clock that runs early or late, for example `-offset -150ms`.
-- A blank line, a `#` comment, and a CSV header are skipped. A bad line is skipped with a warning, and the stream goes on.
-- The name `meter` is for the meter. A feed cannot use it.
+- `-offset` adds its value to every time. Use it for a clock that runs early or late, for example `-offset -150ms`.
+- The stream skips a blank line, a `#` comment, and a CSV header. It skips a bad line with a warning, and goes on.
+- The name `meter` is for the meter. A feed can't use it.
 - The window draws up to three feeds in the range. It draws a feed in the current graph when it has current readings, and in the voltage graph when it has voltage readings.
 
-A program that does not want to run `fnb58` can write to the table itself. The table is `ext(t_us INTEGER, feed TEXT, v REAL, ma REAL)`. Create it with `CREATE TABLE IF NOT EXISTS`, and insert with times in microseconds since the Unix epoch.
+A program that doesn't want to run `fnb58` can write to the table itself. The table is `ext(t_us INTEGER, feed TEXT, v REAL, ma REAL)`. Create it with `CREATE TABLE IF NOT EXISTS`, and insert with times in microseconds since the Unix epoch.
 
 ## D+ and D-, and bus activity
 

@@ -149,7 +149,7 @@ func TestStreamFeedAndQuery(t *testing.T) {
 	for _, b := range cur {
 		n += b.N
 	}
-	if n != 19 { // the reading with no current is left out
+	if n != 19 { // the reading with no current doesn't count
 		t.Fatalf("current readings %d, want 19", n)
 	}
 	if names := extFeedNames(db, time.Unix(base-1, 0), time.Unix(base+10, 0), 3); len(names) != 1 || names[0] != "rail" {
