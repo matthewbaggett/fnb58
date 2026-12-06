@@ -128,14 +128,15 @@ func findApp(env, exe, home string, exists func(string) bool) string {
 }
 
 // heartbeat tells readers that a recorder process is alive, even while it has no data. Without it, a window
-// cannot tell "the recorder is searching for the meter" from "no recorder runs".
+// can't tell "the recorder is searching for the meter" from "no recorder runs".
 const heartbeatSchema = `CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY CHECK (id = 1), t_us INTEGER NOT NULL, transport TEXT NOT NULL, state TEXT NOT NULL);`
 
 // beat records that the recorder is alive, with its state: starting, searching, recording, or an error text.
 func beat(db *sql.DB, transport, state string) {
-	db.Exec(`INSERT INTO heartbeat(id,t_us,transport,state) VALUES(1,?,?,?)
+	_, err := db.Exec(`INSERT INTO heartbeat(id,t_us,transport,state) VALUES(1,?,?,?)
 ON CONFLICT(id) DO UPDATE SET t_us=excluded.t_us, transport=excluded.transport, state=excluded.state`,
 		time.Now().UnixMicro(), transport, state)
+	dbWarn("write the heartbeat", err)
 }
 
 // queryHeartbeat returns the age and the state of the newest heartbeat. ok is false when there is none.
@@ -151,7 +152,7 @@ func queryHeartbeat(db *sql.DB) (age time.Duration, transport, state string, ok 
 const heartbeatMaxAge = 8 * time.Second
 
 // findGaps returns the spans, in unix seconds, where a series has no data: between two buckets that are
-// farther apart than maxGap, and from the last bucket to the end of the range when that is longer than
+// farther apart than maxGap, and from the last bucket to the end of the range when that's longer than
 // trailGap. The recorder writes in batches of a few seconds, so the trailing limit must be larger. A bucket
 // covers bucket seconds from its start.
 func findGaps(data []GBucket, bucket, maxGap, trailGap, to float64) [][2]float64 {

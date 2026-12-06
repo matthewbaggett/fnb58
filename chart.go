@@ -300,7 +300,7 @@ func (r *chartRenderer) build() {
 		}
 	}
 	meterGap := math.Max(c.bucket*3, 0.5)
-	// Shade the spans with no data, behind the lines, so a missing meter is not mistaken for zero.
+	// Shade the spans with no data, behind the lines, so a missing meter isn't mistaken for zero.
 	for _, gp := range findGaps(c.data, c.bucket, meterGap, math.Max(meterGap, 5), c.to) {
 		x0, x1 := math.Max(xOf(gp[0]), px0), math.Min(xOf(gp[1]), px1)
 		if x1-x0 < 2 {

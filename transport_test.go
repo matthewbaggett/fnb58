@@ -128,7 +128,7 @@ func TestFindGaps(t *testing.T) {
 	if len(got) != 1 || !near(got[0][0], 0.3, 1e-9) || got[0][1] != 5.0 {
 		t.Fatalf("inner gap: %v", got)
 	}
-	// The recorder writes in batches, so a late last bucket is not a gap until trailGap.
+	// The recorder writes in batches, so a late last bucket isn't a gap until trailGap.
 	if got = findGaps(d, 0.1, 0.5, 5, 8); len(got) != 1 {
 		t.Fatalf("trailing gap too early: %v", got)
 	}
@@ -149,7 +149,9 @@ func TestHeartbeat(t *testing.T) {
 	if _, _, _, ok := queryHeartbeat(db); ok { // an older database has no table
 		t.Fatal("heartbeat on old schema")
 	}
-	db.Exec(heartbeatSchema)
+	if _, err := db.Exec(heartbeatSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, _, ok := queryHeartbeat(db); ok {
 		t.Fatal("heartbeat before the first beat")
 	}
@@ -160,7 +162,9 @@ func TestHeartbeat(t *testing.T) {
 		t.Fatalf("heartbeat: %v %q %q %v", age, tr, st, ok)
 	}
 	var n int
-	db.QueryRow("SELECT COUNT(*) FROM heartbeat").Scan(&n)
+	if err := db.QueryRow("SELECT COUNT(*) FROM heartbeat").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 1 {
 		t.Fatalf("%d heartbeat rows", n)
 	}

@@ -307,7 +307,7 @@ func (g *guiApp) refresh() {
 				g.cDN.set("\u2014", "not recorded")
 				g.cT.set("\u2014", "not recorded")
 			}
-		default: // the meter is silent: do not show the last value as if it were live
+		default: // the meter is silent: don't show the last value as if it were live
 			for _, c := range []*card{g.cV, g.cMA, g.cW, g.cDP, g.cDN, g.cT} {
 				c.dim()
 			}
@@ -351,7 +351,7 @@ func (g *guiApp) showStatus(l latest, running, recorderAlive bool, recorderState
 	}
 	if !running {
 		switch {
-		case recorderAlive: // a recorder runs and waits for the meter: do not offer a second one
+		case recorderAlive: // a recorder runs and waits for the meter: don't offer a second one
 			g.status.Text += " \u00b7 recorder: " + recorderState
 			g.startBtn.Hide()
 			g.transportSel.Hide()
