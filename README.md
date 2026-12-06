@@ -158,11 +158,11 @@ open -W -n -a dist/fnb58.app --stdout "$PWD/scan.txt" --stderr "$PWD/scan.err" -
 
 Linux uses BlueZ and Windows uses the system Bluetooth service. Both builds include Bluetooth.
 
-### The window and Bluetooth
+### Bluetooth in the window
 
-The window shows where the data comes from, for example `Bluetooth · FNB58-053261 · 10 Hz`. The daemon writes a row to the `source` table when it connects. For an older recorder, the window guesses from the sample rate.
+The window shows where the data comes from, for example `Bluetooth · FNB58-053261 · 10 Hz`. The daemon writes a row to the `source` table when it connects. For an older recorder, the window guesses from the rate of the readings.
 
-When no data arrives, the window shows **Start recording** and a choice of `Bluetooth` or `USB`. The default is Bluetooth. Flags of `fnb58 gui`: `-transport ble|usb`, `-ble-name`, `-ble-addr`. In a macOS build without Bluetooth, Start recording starts the recorder through the app bundle (`fnb58.app` next to the program, in `~/Library/Application Support/fnb58`, in `/Applications`, or the path in `FNB58_APP`). That recorder keeps running after you close the window. The graphs use buckets that are never shorter than the time between two samples, so the 10 Hz Bluetooth stream draws as one clean line and the charge and energy sums stay right.
+When no data arrives, the window shows **Start recording** and a choice of `Bluetooth` or `USB`. The default is Bluetooth. Flags of `fnb58 gui`: `-transport ble|usb`, `-ble-name`, `-ble-addr`. In a macOS build without Bluetooth, Start recording starts the recorder through the app bundle (`fnb58.app` next to the program, in `~/Library/Application Support/fnb58`, in `/Applications`, or the path in `FNB58_APP`). That recorder keeps running after you close the window. The graphs use buckets that are never shorter than the time between two readings. So the 10 Hz Bluetooth stream draws as one clean line, and the charge and energy sums stay right.
 
 ## D+ and D-, and bus activity
 

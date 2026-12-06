@@ -263,7 +263,7 @@ SELECT (t_us/?)*? AS b, COALESCE(AVG(ABS(dp-pdp)+ABS(dn-pdn)),0)*1000, COUNT(pdp
 			return nil, nil, err
 		}
 		if n == 0 {
-			continue // the first sample of the range has no neighbour to compare with
+			continue // the first reading of the range has no neighbour to compare with
 		}
 		act = append(act, GBucket{T: float64(b) / 1e6, AvgV: j, MaxV: j, N: n})
 	}

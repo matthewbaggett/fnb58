@@ -266,7 +266,7 @@ func (r *chartRenderer) build() {
 			}
 			y := yOf(s.avg(b))
 			// Break the line at a real gap. A slow source, such as Bluetooth at 10 samples each second,
-			// has buckets with no sample between two others, so the limit has a floor of 0.5 s.
+			// has buckets with no reading between two others, so the limit has a floor of 0.5 s.
 			if havePrev && b.T-prevT <= math.Max(c.bucket*3, 0.5) {
 				line(prevX, prevY, x, y, s.color, 1.8)
 			}
@@ -290,8 +290,8 @@ func (r *chartRenderer) build() {
 	}
 
 	// Event markers. Each label goes in the first lane whose last label has ended, so labels of events
-	// that are close in time do not overlap. When no lane is free, the label is left out and only the
-	// line shows.
+	// that are close in time don't overlap. When no lane is free, the label doesn't show, and only the
+	// line does.
 	if c.showEv {
 		const lanes = 4
 		var laneEnd [lanes]float64

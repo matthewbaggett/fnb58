@@ -392,7 +392,7 @@ func (g *guiApp) startDaemon() {
 	}()
 }
 
-// showSource shows the transport, the device and the sample rate in the header.
+// showSource shows the transport, the device, and the rate in the header.
 func (g *guiApp) showSource(transport, device string, hz float64, running bool) {
 	s := transportLabel(transport)
 	if device != "" {

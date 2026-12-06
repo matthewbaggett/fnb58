@@ -13,7 +13,8 @@ const sourceSchema = `CREATE TABLE IF NOT EXISTS source (t_us INTEGER NOT NULL, 
 
 // recordSource notes that a recorder started on a transport, for example ("ble", "FNB58-053261").
 func recordSource(db *sql.DB, transport, device string) {
-	db.Exec("INSERT INTO source(t_us,transport,device) VALUES(?,?,?)", time.Now().UnixMicro(), transport, device)
+	_, err := db.Exec("INSERT INTO source(t_us,transport,device) VALUES(?,?,?)", time.Now().UnixMicro(), transport, device)
+	dbWarn("record the source", err)
 }
 
 // querySource returns the transport and device of the newest recorder start. Both are empty when the
@@ -26,7 +27,7 @@ func querySource(db *sql.DB) (transport, device string) {
 	return transport, d.String
 }
 
-// queryRate estimates the sample rate in samples each second from the newest 5 seconds of data. It
+// queryRate estimates the rate in readings each second from the newest 5 seconds of data. It
 // returns 0 when there are too few samples.
 func queryRate(db *sql.DB) float64 {
 	var n int
@@ -39,7 +40,7 @@ WHERE t_us > (SELECT MAX(t_us) FROM samples) - 5000000`).Scan(&n, &lo, &hi)
 	return float64(n-1) / (float64(hi.Int64-lo.Int64) / 1e6)
 }
 
-// inferTransport guesses the transport from the sample rate. USB gives 100 samples each second and
+// inferTransport guesses the transport from the rate. USB gives 100 readings each second and
 // Bluetooth gives about 10.
 func inferTransport(hz float64) string {
 	switch {
@@ -81,7 +82,7 @@ func chooseBucket(win time.Duration, hz float64) time.Duration {
 type daemonCmd struct {
 	Name     string
 	Args     []string
-	Detached bool // the process outlives this one, so it is not a child to stop
+	Detached bool // the process outlives this one, so it isn't a child to stop
 }
 
 // daemonCommand builds the command that starts a recorder for a transport. On macOS a build without

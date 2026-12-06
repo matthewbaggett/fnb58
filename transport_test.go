@@ -15,7 +15,7 @@ func TestChooseBucket(t *testing.T) {
 	}{
 		{time.Hour, 100, 4500 * time.Millisecond},         // wide window: the width decides
 		{10 * time.Second, 100, 12500 * time.Microsecond}, // USB: 800 buckets
-		{10 * time.Second, 10, 100 * time.Millisecond},    // Bluetooth: one sample for each bucket
+		{10 * time.Second, 10, 100 * time.Millisecond},    // Bluetooth: one reading for each bucket
 		{time.Second, 100, 10 * time.Millisecond},         // never below 10 ms
 		{10 * time.Second, 0, 12500 * time.Microsecond},   // rate unknown
 	}
@@ -46,7 +46,9 @@ func TestSourceAndRate(t *testing.T) {
 	if queryRate(db) != 0 {
 		t.Fatal("rate of an empty table is not 0")
 	}
-	db.Exec(sourceSchema)
+	if _, err := db.Exec(sourceSchema); err != nil {
+		t.Fatal(err)
+	}
 	recordSource(db, "usb", "old")
 	time.Sleep(2 * time.Millisecond)
 	recordSource(db, "ble", "FNB58-053261")
@@ -55,7 +57,9 @@ func TestSourceAndRate(t *testing.T) {
 	}
 	t0 := time.Now().Add(-time.Minute).UnixMicro()
 	for i := 0; i < 100; i++ { // 10 samples each second
-		db.Exec("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)", t0+int64(i)*100000, 5.0, 80.0)
+		if _, err := db.Exec("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)", t0+int64(i)*100000, 5.0, 80.0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if hz := queryRate(db); hz < 9.5 || hz > 10.5 {
 		t.Fatalf("rate %v, want about 10", hz)
