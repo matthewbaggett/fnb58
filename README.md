@@ -97,6 +97,7 @@ fnb58 gui -db power.db
 | `mark` | Inserts a marker event with a note, to match actions to the data |
 | `wait` | Blocks until a matching event arrives. Exits 0 on a match, 1 on a time out |
 | `gui` | Opens the live window. It reads the database, so it runs while a daemon runs |
+| `scan` | Lists nearby Bluetooth devices. It only listens. See [Bluetooth](#bluetooth) |
 
 Every mode that uses the database takes `-db <file>`. The default is `~/Documents/gemini-backup/fnb58/power.db`. Run `fnb58 -version` to see the version.
 
@@ -124,6 +125,38 @@ The daemon averages the current in 200 ms buckets. It keeps the last stable leve
 | `mark` | A marker that `fnb58 mark` inserted |
 
 `wait` without `-kind` matches any kind except `mark`.
+
+## Bluetooth
+
+The FNB58 also speaks Bluetooth Low Energy. `fnb58 scan` lists nearby devices, and `fnb58 daemon -transport ble` records from one. The data model, the database, and the other modes stay the same.
+
+```bash
+fnb58 scan -timeout 15s                         # listens only, connects to nothing
+fnb58 daemon -transport ble -ble-name FNB58-053261
+```
+
+| Flag | Meaning |
+|---|---|
+| `-transport usb\|ble` | How to reach the meter. The default is `usb` |
+| `-ble-name` | Part of the Bluetooth name. Default `FNB58`. Use the full name to pick one unit |
+| `-ble-addr` | Exact device address, or the device ID on macOS. It beats `-ble-name` |
+
+The meter advertises a name such as `FNB58-053261` and the service `ffe0`. To stream, the program enables notifications on characteristic `ffe4`. It then writes `aa 81 00 f4` and, 2 s later, `aa 82 00 a7` to characteristic `ffe9`. The USB mode sends the same start commands. The frames and their layout are in `blecodec.go`, and the decoder has tests. The streaming ran for 49 s on one meter, FNB58-053261. No other unit has run it. The program doesn't check the checksum of a Bluetooth frame, because no source documents it.
+
+The Bluetooth stream carries voltage, current, D+, D-, and temperature. It runs at about 10 samples each second. The program stamps each reading with its arrival time.
+
+### macOS
+
+On macOS the Bluetooth library starts CoreBluetooth when the program starts. macOS ends a process that has no Bluetooth permission text. So the default macOS build **leaves Bluetooth out**, and `scan` and `-transport ble` say so. This keeps `daemon`, `wait`, and the other modes safe when a script or an app starts them.
+
+To get Bluetooth on macOS, build the app bundle. It has the permission text, so macOS asks once:
+
+```bash
+scripts/macos-ble-app.sh dist/fnb58.app
+open -W -n -a dist/fnb58.app --stdout "$PWD/scan.txt" --stderr "$PWD/scan.err" --args scan -timeout 15s
+```
+
+Linux uses BlueZ and Windows uses the system Bluetooth service. Both builds include Bluetooth.
 
 ## D+ and D-, and bus activity
 

@@ -5,22 +5,132 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sstallion/go-hid"
 )
 
+// recorder batches samples for the database and runs the event detector. Both transports use it.
+type recorder struct {
+	mu        sync.Mutex
+	db        *sql.DB
+	batch     []row
+	det       *detector
+	lastFlush time.Time
+}
+
+type row struct {
+	t int64
+	s Sample
+}
+
+func newRecorder(db *sql.DB) *recorder {
+	return &recorder{db: db, det: &detector{}, lastFlush: time.Now()}
+}
+
+// add queues one reading. The time t is in microseconds.
+func (r *recorder) add(t int64, s Sample) {
+	r.mu.Lock()
+	r.batch = append(r.batch, row{t, s})
+	r.mu.Unlock()
+}
+
+// feed gives the detector one current reading and stores the event it may latch.
+func (r *recorder) feed(t int64, ma float64) {
+	if ev, ok := r.det.feed(t, ma); ok {
+		_, err := r.db.Exec("INSERT INTO events(t_us,kind,from_ma,to_ma,note) VALUES(?,?,?,?,?)", ev.TUS, ev.Kind, ev.FromMA, ev.ToMA, "")
+		dbWarn("store an event", err)
+		fmt.Printf("%s event %s %.0f -> %.0f mA\n", time.Now().Format("15:04:05"), ev.Kind, ev.FromMA, ev.ToMA)
+	}
+}
+
+// flushIfDue writes the batch every 3 seconds.
+func (r *recorder) flushIfDue() {
+	if time.Since(r.lastFlush) > 3*time.Second {
+		r.flush()
+	}
+}
+
+func (r *recorder) flush() {
+	r.mu.Lock()
+	batch := r.batch
+	r.batch = nil
+	r.mu.Unlock()
+	r.lastFlush = time.Now()
+	if len(batch) == 0 {
+		return
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return
+	}
+	st, err := tx.Prepare("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)")
+	if err != nil {
+		dbWarn("prepare the samples insert", err)
+		_ = tx.Rollback()
+		return
+	}
+	ax, err := tx.Prepare("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)")
+	if err != nil {
+		dbWarn("prepare the aux insert", err)
+		_ = st.Close()
+		_ = tx.Rollback()
+		return
+	}
+	for _, b := range batch {
+		_, err := st.Exec(b.t, b.s.V, b.s.MA)
+		dbWarn("store a sample", err)
+		_, err = ax.Exec(b.t, b.s.DP, b.s.DN, b.s.TempC) // D+, D-, and temperature for every reading
+		dbWarn("store the data lines", err)
+	}
+	_ = st.Close()
+	_ = ax.Close()
+	dbWarn("commit a batch", tx.Commit())
+}
+
+// lastDBWarn is when the last database error reached the log. A broken database would fill the log 100 times
+// each second, so the log gets one line in 10 seconds.
+var lastDBWarn atomic.Int64
+
+// dbWarn logs a database error, at most once in 10 seconds. It does nothing for a nil error.
+func dbWarn(what string, err error) {
+	if err == nil {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := lastDBWarn.Load()
+	if now-last < int64(10*time.Second) || !lastDBWarn.CompareAndSwap(last, now) {
+		return
+	}
+	fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "database: could not", what+":", err)
+}
+
 func daemon(args []string) {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	dbp := fs.String("db", defaultDB(), "SQLite file")
+	transport := fs.String("transport", "usb", "how to reach the meter: usb or ble")
+	bleName := fs.String("ble-name", "FNB58", "ble: part of the Bluetooth name to match, for example FNB58-053261")
+	bleAddr := fs.String("ble-addr", "", "ble: exact device address (a UUID on macOS). Beats -ble-name")
 	fs.Parse(args)
+	if *transport != "usb" && *transport != "ble" {
+		must(fmt.Errorf("unknown -transport %q (use usb or ble)", *transport))
+	}
 	db, err := openDB(*dbp)
 	must(err)
 	_, err = db.Exec(auxSchema)
 	must(err)
-	must(hid.Init())
+	if *transport == "usb" {
+		must(hid.Init())
+	}
 	for {
-		if err := record(db); err != nil {
+		if *transport == "ble" {
+			err = recordBLE(db, *bleName, *bleAddr)
+		} else {
+			err = record(db)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "meter:", err, "(retrying)")
 		}
 		time.Sleep(2 * time.Second)
@@ -42,33 +152,8 @@ func record(db *sql.DB) error {
 	fmt.Println(time.Now().Format("15:04:05"), "recording")
 	keep := time.Now()
 	buf := make([]byte, 64)
-	type row struct {
-		t int64
-		s Sample
-	}
-	var batch []row
-	flush := func() {
-		if len(batch) == 0 {
-			return
-		}
-		tx, err := db.Begin()
-		if err != nil {
-			return
-		}
-		st, _ := tx.Prepare("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)")
-		ax, _ := tx.Prepare("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)")
-		for _, r := range batch {
-			st.Exec(r.t, r.s.V, r.s.MA)
-			ax.Exec(r.t, r.s.DP, r.s.DN, r.s.TempC) // D+, D- and temperature at the full sample rate
-		}
-		st.Close()
-		ax.Close()
-		tx.Commit()
-		batch = batch[:0]
-	}
-	lastFlush := time.Now()
+	rec := newRecorder(db)
 	lastData := time.Now()
-	det := &detector{}
 	for {
 		if time.Since(keep) > time.Second {
 			if _, err := d.Write(pkt(0x83, 0x9e)); err != nil {
@@ -81,21 +166,15 @@ func record(db *sql.DB) error {
 			if ss, ok := decodePacket(buf); ok {
 				lastData = time.Now()
 				now := time.Now().UnixMicro()
-				if ev, ok := det.feed(now, ss[0].MA); ok {
-					db.Exec("INSERT INTO events(t_us,kind,from_ma,to_ma,note) VALUES(?,?,?,?,?)", ev.TUS, ev.Kind, ev.FromMA, ev.ToMA, "")
-					fmt.Printf("%s event %s %.0f -> %.0f mA\n", time.Now().Format("15:04:05"), ev.Kind, ev.FromMA, ev.ToMA)
-				}
+				rec.feed(now, ss[0].MA)
 				for i, s := range ss {
-					batch = append(batch, row{now - int64(samplesPerPkt-1-i)*sampleSpacing, s})
+					rec.add(now-int64(samplesPerPkt-1-i)*sampleSpacing, s)
 				}
 			}
 		}
-		if time.Since(lastFlush) > 3*time.Second {
-			flush()
-			lastFlush = time.Now()
-		}
+		rec.flushIfDue()
 		if time.Since(lastData) > 10*time.Second {
-			flush()
+			rec.flush()
 			return fmt.Errorf("no data for 10 s")
 		}
 	}
