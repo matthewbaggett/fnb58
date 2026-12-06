@@ -7,6 +7,7 @@
 //	fnb58 mark   [-db power.db] text...    insert a marker event
 //	fnb58 wait   [-db power.db] -kind ...  block until a matching event (exit 0), or time out (exit 1)
 //	fnb58 gui    [-db power.db]            live window that reads the database
+//	fnb58 scan   [-timeout 10s]            list nearby Bluetooth devices (listens only)
 //	fnb58 -version
 //
 // See README.md for the protocol notes and the database schema.
@@ -29,7 +30,7 @@ func must(err error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: fnb58 daemon|query|gui|events|mark|wait|-version [flags]")
+		fmt.Fprintln(os.Stderr, "usage: fnb58 daemon|query|gui|events|mark|wait|scan|-version [flags]")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -47,6 +48,8 @@ func main() {
 		mark(os.Args[2:])
 	case "wait":
 		wait(os.Args[2:])
+	case "scan":
+		scan(os.Args[2:])
 	default:
 		fmt.Fprintln(os.Stderr, "unknown command", os.Args[1])
 		os.Exit(2)
