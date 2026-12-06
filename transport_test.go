@@ -121,3 +121,51 @@ func TestFindApp(t *testing.T) {
 		t.Errorf("nothing exists: %q", got)
 	}
 }
+
+func TestFindGaps(t *testing.T) {
+	d := []GBucket{{T: 0}, {T: 0.1}, {T: 0.2}, {T: 5.0}, {T: 5.1}}
+	got := findGaps(d, 0.1, 0.5, 5, 5.3)
+	if len(got) != 1 || !near(got[0][0], 0.3, 1e-9) || got[0][1] != 5.0 {
+		t.Fatalf("inner gap: %v", got)
+	}
+	// The recorder writes in batches, so a late last bucket isn't a gap until trailGap.
+	if got = findGaps(d, 0.1, 0.5, 5, 8); len(got) != 1 {
+		t.Fatalf("trailing gap too early: %v", got)
+	}
+	if got = findGaps(d, 0.1, 0.5, 5, 11); len(got) != 2 || !near(got[1][0], 5.2, 1e-9) || got[1][1] != 11 {
+		t.Fatalf("trailing gap: %v", got)
+	}
+	if findGaps(nil, 0.1, 0.5, 5, 10) != nil {
+		t.Fatal("gap in no data")
+	}
+}
+
+func TestHeartbeat(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, _, _, ok := queryHeartbeat(db); ok { // an older database has no table
+		t.Fatal("heartbeat on old schema")
+	}
+	if _, err := db.Exec(heartbeatSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, ok := queryHeartbeat(db); ok {
+		t.Fatal("heartbeat before the first beat")
+	}
+	beat(db, "ble", "searching")
+	beat(db, "ble", "recording") // one row, updated in place
+	age, tr, st, ok := queryHeartbeat(db)
+	if !ok || tr != "ble" || st != "recording" || age > 2*time.Second || age < 0 {
+		t.Fatalf("heartbeat: %v %q %q %v", age, tr, st, ok)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM heartbeat").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("%d heartbeat rows", n)
+	}
+}

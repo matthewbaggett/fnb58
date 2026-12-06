@@ -126,3 +126,44 @@ func findApp(env, exe, home string, exists func(string) bool) string {
 	}
 	return ""
 }
+
+// heartbeat tells readers that a recorder process is alive, even while it has no data. Without it, a window
+// can't tell "the recorder is searching for the meter" from "no recorder runs".
+const heartbeatSchema = `CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY CHECK (id = 1), t_us INTEGER NOT NULL, transport TEXT NOT NULL, state TEXT NOT NULL);`
+
+// beat records that the recorder is alive, with its state: starting, searching, recording, or an error text.
+func beat(db *sql.DB, transport, state string) {
+	_, err := db.Exec(`INSERT INTO heartbeat(id,t_us,transport,state) VALUES(1,?,?,?)
+ON CONFLICT(id) DO UPDATE SET t_us=excluded.t_us, transport=excluded.transport, state=excluded.state`,
+		time.Now().UnixMicro(), transport, state)
+	dbWarn("write the heartbeat", err)
+}
+
+// queryHeartbeat returns the age and the state of the newest heartbeat. ok is false when there is none.
+func queryHeartbeat(db *sql.DB) (age time.Duration, transport, state string, ok bool) {
+	var t int64
+	if err := db.QueryRow(`SELECT t_us, transport, state FROM heartbeat WHERE id = 1`).Scan(&t, &transport, &state); err != nil {
+		return 0, "", "", false
+	}
+	return time.Since(time.UnixMicro(t)), transport, state, true
+}
+
+// recorderAlive tells whether a heartbeat is new enough to trust.
+const heartbeatMaxAge = 8 * time.Second
+
+// findGaps returns the spans, in unix seconds, where a series has no data: between two buckets that are
+// farther apart than maxGap, and from the last bucket to the end of the range when that's longer than
+// trailGap. The recorder writes in batches of a few seconds, so the trailing limit must be larger. A bucket
+// covers bucket seconds from its start.
+func findGaps(data []GBucket, bucket, maxGap, trailGap, to float64) [][2]float64 {
+	var out [][2]float64
+	for i := 1; i < len(data); i++ {
+		if data[i].T-data[i-1].T > maxGap {
+			out = append(out, [2]float64{data[i-1].T + bucket, data[i].T})
+		}
+	}
+	if n := len(data); n > 0 && to-(data[n-1].T+bucket) > trailGap {
+		out = append(out, [2]float64{data[n-1].T + bucket, to})
+	}
+	return out
+}
