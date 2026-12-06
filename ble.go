@@ -27,7 +27,7 @@ func scanBLE(d time.Duration) ([]seenDevice, error) {
 	}
 	ffe0, _ := bluetooth.ParseUUID(bleNotifyService)
 	seen := map[string]*seenDevice{}
-	timer := time.AfterFunc(d, func() { ad.StopScan() })
+	timer := time.AfterFunc(d, func() { _ = ad.StopScan() })
 	defer timer.Stop()
 	err := ad.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
 		key := r.Address.String()
@@ -65,7 +65,7 @@ func scan(args []string) {
 	timeout := fs.Duration("timeout", 10*time.Second, "how long to listen")
 	all := fs.Bool("all", false, "list every device, not only FNB58 and FNIRSI looking ones")
 	asJSON := fs.Bool("json", false, "JSON output")
-	fs.Parse(args)
+	_ = fs.Parse(args) // the flag set exits on an error
 	devs, err := scanBLE(*timeout)
 	must(err)
 	var list []seenDevice
@@ -75,7 +75,7 @@ func scan(args []string) {
 		}
 	}
 	if *asJSON {
-		json.NewEncoder(os.Stdout).Encode(list)
+		must(json.NewEncoder(os.Stdout).Encode(list))
 		return
 	}
 	fmt.Fprintf(os.Stderr, "heard %d devices in %s, %d match\n", len(devs), *timeout, countMatches(devs))
@@ -98,10 +98,10 @@ func findBLE(name, addr string, timeout time.Duration) (seenDevice, bluetooth.Ad
 	var found seenDevice
 	var foundAddr bluetooth.Address
 	ok := false
-	timer := time.AfterFunc(timeout, func() { ad.StopScan() })
+	timer := time.AfterFunc(timeout, func() { _ = ad.StopScan() })
 	defer timer.Stop()
 	err := ad.Scan(func(a *bluetooth.Adapter, r bluetooth.ScanResult) {
-		match := false
+		var match bool
 		if addr != "" {
 			match = strings.EqualFold(r.Address.String(), addr)
 		} else {
@@ -111,7 +111,7 @@ func findBLE(name, addr string, timeout time.Duration) (seenDevice, bluetooth.Ad
 			found = seenDevice{Name: r.LocalName(), Address: r.Address.String(), RSSI: int(r.RSSI)}
 			foundAddr = r.Address
 			ok = true
-			a.StopScan()
+			_ = a.StopScan()
 		}
 	})
 	if err != nil {
@@ -134,7 +134,7 @@ func recordBLE(db *sql.DB, name, addr string) error {
 	if err != nil {
 		return err
 	}
-	defer d.Disconnect()
+	defer func() { _ = d.Disconnect() }()
 	notify, err := bleChar(d, bleNotifyService, bleNotifyChar)
 	if err != nil {
 		return err

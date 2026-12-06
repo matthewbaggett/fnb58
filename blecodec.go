@@ -9,7 +9,7 @@ import "encoding/binary"
 //	start:   write aa 81 00 f4, wait 2 s, then write aa 82 00 a7. Without them no data flows.
 //
 // A notification holds one or more frames: aa, type, length, data (length bytes), checksum.
-// The checksum is not checked, because no source documents it. All numbers are little endian.
+// The decoder doesn't check the checksum, because no source documents it. All numbers are little endian.
 //
 //	type 07, 4 bytes:  VBUS uint16 / 1000 V, IBUS uint16 / 1000 A
 //	type 06, 6 bytes:  D+ uint16 / 1000 V, D- uint16 / 1000 V, 2 unknown bytes
@@ -31,7 +31,7 @@ var (
 var blePayloadLen = map[byte]int{0x03: 14, 0x04: 12, 0x05: 7, 0x06: 6, 0x07: 4, 0x08: 17}
 
 // bleDecoder turns notification chunks into samples. A frame can span two chunks, so it keeps the tail.
-// It emits one Sample for each type 07 frame, with the newest D+, D- and temperature values.
+// It emits one reading for each type 07 frame, with the newest D+, D-, and temperature values.
 type bleDecoder struct {
 	buf []byte
 	cur Sample

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sstallion/go-hid"
@@ -29,7 +30,7 @@ func newRecorder(db *sql.DB) *recorder {
 	return &recorder{db: db, det: &detector{}, lastFlush: time.Now()}
 }
 
-// add queues one sample taken at t (microseconds).
+// add queues one reading. The time t is in microseconds.
 func (r *recorder) add(t int64, s Sample) {
 	r.mu.Lock()
 	r.batch = append(r.batch, row{t, s})
@@ -39,7 +40,8 @@ func (r *recorder) add(t int64, s Sample) {
 // feed gives the detector one current reading and stores the event it may latch.
 func (r *recorder) feed(t int64, ma float64) {
 	if ev, ok := r.det.feed(t, ma); ok {
-		r.db.Exec("INSERT INTO events(t_us,kind,from_ma,to_ma,note) VALUES(?,?,?,?,?)", ev.TUS, ev.Kind, ev.FromMA, ev.ToMA, "")
+		_, err := r.db.Exec("INSERT INTO events(t_us,kind,from_ma,to_ma,note) VALUES(?,?,?,?,?)", ev.TUS, ev.Kind, ev.FromMA, ev.ToMA, "")
+		dbWarn("store an event", err)
 		fmt.Printf("%s event %s %.0f -> %.0f mA\n", time.Now().Format("15:04:05"), ev.Kind, ev.FromMA, ev.ToMA)
 	}
 }
@@ -64,15 +66,45 @@ func (r *recorder) flush() {
 	if err != nil {
 		return
 	}
-	st, _ := tx.Prepare("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)")
-	ax, _ := tx.Prepare("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)")
-	for _, b := range batch {
-		st.Exec(b.t, b.s.V, b.s.MA)
-		ax.Exec(b.t, b.s.DP, b.s.DN, b.s.TempC) // D+, D- and temperature at the full sample rate
+	st, err := tx.Prepare("INSERT INTO samples(t_us,v,ma) VALUES(?,?,?)")
+	if err != nil {
+		dbWarn("prepare the samples insert", err)
+		_ = tx.Rollback()
+		return
 	}
-	st.Close()
-	ax.Close()
-	tx.Commit()
+	ax, err := tx.Prepare("INSERT INTO aux(t_us,dp,dn,temp_c) VALUES(?,?,?,?)")
+	if err != nil {
+		dbWarn("prepare the aux insert", err)
+		_ = st.Close()
+		_ = tx.Rollback()
+		return
+	}
+	for _, b := range batch {
+		_, err := st.Exec(b.t, b.s.V, b.s.MA)
+		dbWarn("store a sample", err)
+		_, err = ax.Exec(b.t, b.s.DP, b.s.DN, b.s.TempC) // D+, D-, and temperature for every reading
+		dbWarn("store the data lines", err)
+	}
+	_ = st.Close()
+	_ = ax.Close()
+	dbWarn("commit a batch", tx.Commit())
+}
+
+// lastDBWarn is when the last database error reached the log. A broken database would fill the log 100 times
+// each second, so the log gets one line in 10 seconds.
+var lastDBWarn atomic.Int64
+
+// dbWarn logs a database error, at most once in 10 seconds. It does nothing for a nil error.
+func dbWarn(what string, err error) {
+	if err == nil {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := lastDBWarn.Load()
+	if now-last < int64(10*time.Second) || !lastDBWarn.CompareAndSwap(last, now) {
+		return
+	}
+	fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "database: could not", what+":", err)
 }
 
 func daemon(args []string) {

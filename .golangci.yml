@@ -1,6 +1,12 @@
 # golangci-lint v2, as the agent-standards Go layer asks.
 version: "2"
 
+run:
+  # Analyse the build that has Bluetooth. The default macOS build leaves it out, so its constants and helpers
+  # would look unused.
+  build-tags:
+    - ble
+
 linters:
   default: standard
   enable:

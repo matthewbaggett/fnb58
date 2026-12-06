@@ -139,11 +139,11 @@ fnb58 daemon -transport ble -ble-name FNB58-053261
 |---|---|
 | `-transport usb\|ble` | How to reach the meter. The default is `usb` |
 | `-ble-name` | Part of the Bluetooth name. Default `FNB58`. Use the full name to pick one unit |
-| `-ble-addr` | Exact device address (a UUID on macOS). It beats `-ble-name` |
+| `-ble-addr` | Exact device address, or the device ID on macOS. It beats `-ble-name` |
 
-The meter advertises a name such as `FNB58-053261` and the service `ffe0`. To stream, the program enables notifications on characteristic `ffe4`. It then writes `aa 81 00 f4` and, 2 s later, `aa 82 00 a7` to characteristic `ffe9`. These are the same start commands that the USB mode sends. The frames and their layout are in `blecodec.go`. The decoder has tests. **The streaming has not been run on a real meter yet.** The checksum of a Bluetooth frame is not checked, because no source documents it.
+The meter advertises a name such as `FNB58-053261` and the service `ffe0`. To stream, the program enables notifications on characteristic `ffe4`. It then writes `aa 81 00 f4` and, 2 s later, `aa 82 00 a7` to characteristic `ffe9`. The USB mode sends the same start commands. The frames and their layout are in `blecodec.go`, and the decoder has tests. The streaming ran for 49 s on one meter, FNB58-053261. No other unit has run it. The program doesn't check the checksum of a Bluetooth frame, because no source documents it.
 
-The Bluetooth stream carries voltage, current, D+, D-, and temperature. Its sample rate is not known, so the program stamps each sample with its arrival time.
+The Bluetooth stream carries voltage, current, D+, D-, and temperature. It runs at about 10 samples each second. The program stamps each reading with its arrival time.
 
 ### macOS
 

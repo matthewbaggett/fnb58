@@ -46,10 +46,9 @@ func TestBLEManyFramesInOneChunk(t *testing.T) {
 }
 
 func TestBLEFrameSplitAcrossChunks(t *testing.T) {
-	d := &bleDecoder{}
 	f := vi(5000, 250)
 	for i := 1; i < len(f); i++ { // every possible split point
-		d = &bleDecoder{}
+		d := &bleDecoder{}
 		a := d.feed(f[:i])
 		b := d.feed(f[i:])
 		if len(a) != 0 || len(b) != 1 || b[0].MA != 250 {
