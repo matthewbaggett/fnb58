@@ -1,0 +1,11 @@
+# golangci-lint v2, as the agent-standards Go layer asks.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - unparam       # A parameter that every caller sets to the same value, or that nothing reads
+    - wastedassign  # A value that the code writes, then overwrites before it reads it
+  exclusions:
+    presets:
+      - std-error-handling  # An error from Close, and from the like, that nobody can act on

@@ -1,0 +1,1 @@
+../agent-standards/commands/tell-me-about-it.md
