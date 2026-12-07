@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -131,10 +132,13 @@ func daemon(args []string) {
 	transport := fs.String("transport", "usb", "how to reach the meter: usb or ble")
 	bleName := fs.String("ble-name", "FNB58", "ble: part of the Bluetooth name to match, for example FNB58-053261")
 	bleAddr := fs.String("ble-addr", "", "ble: exact device address (a UUID on macOS). Beats -ble-name")
+	trayMode := fs.String("tray", "auto", "show a system tray icon: auto (on a desktop), on, or off")
 	fs.Parse(args)
 	if *transport != "usb" && *transport != "ble" {
 		must(fmt.Errorf("unknown -transport %q (use usb or ble)", *transport))
 	}
+	show, err := wantTray(*trayMode, runtime.GOOS, os.Getenv)
+	must(err)
 	db, err := openDB(*dbp)
 	must(err)
 	_, err = db.Exec(auxSchema)
@@ -153,19 +157,27 @@ func daemon(args []string) {
 			time.Sleep(2 * time.Second)
 		}
 	}()
-	for {
-		setDaemonState("searching")
-		if *transport == "ble" {
-			err = recordBLE(db, *bleName, *bleAddr)
-		} else {
-			err = record(db)
+	loop := func() {
+		for {
+			setDaemonState("searching")
+			var err error
+			if *transport == "ble" {
+				err = recordBLE(db, *bleName, *bleAddr)
+			} else {
+				err = record(db)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "meter:", err, "(retrying)")
+				setDaemonState("error: " + shorten(err.Error(), 80))
+			}
+			time.Sleep(2 * time.Second)
 		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "meter:", err, "(retrying)")
-			setDaemonState("error: " + shorten(err.Error(), 80))
-		}
-		time.Sleep(2 * time.Second)
 	}
+	if show { // the windowing library needs the main thread, so the tray runs here and the loop runs behind it
+		runWithTray(db, *dbp, *transport, loop)
+		return
+	}
+	loop()
 }
 
 func record(db *sql.DB) error {
