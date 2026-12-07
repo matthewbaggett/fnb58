@@ -173,7 +173,7 @@ func recordBLE(db *sql.DB, name, addr string) error {
 	recordSource(db, "ble", dev.Name)
 	setDaemonState("recording")
 	for {
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 		rec.flushIfDue()
 		mu.Lock()
 		silent := time.Since(lastData)

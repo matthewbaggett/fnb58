@@ -5,6 +5,7 @@ go 1.26.5
 require (
 	fyne.io/fyne/v2 v2.8.3
 	github.com/sstallion/go-hid v0.15.0
+	golang.org/x/image v0.24.0
 	modernc.org/sqlite v1.64.0
 	tinygo.org/x/bluetooth v0.17.0
 )
@@ -53,7 +54,6 @@ require (
 	github.com/tinygo-org/pio v0.3.0 // indirect
 	github.com/yuin/goldmark v1.8.2 // indirect
 	golang.org/x/exp v0.0.0-20260727155853-b88d891fe743 // indirect
-	golang.org/x/image v0.24.0 // indirect
 	golang.org/x/net v0.35.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.22.0 // indirect

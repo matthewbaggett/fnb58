@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -74,6 +75,12 @@ type guiApp struct {
 	bleName   string
 	bleAddr   string
 
+	refreshMu  sync.Mutex // one refresh at a time
+	lastFull   time.Time  // when the last full refresh ended
+	lastSample time.Time  // the newest reading that it showed
+	lastCost   time.Duration
+	force      atomic.Bool // a window or pause change asks for a refresh
+
 	mu        sync.Mutex
 	child     *exec.Cmd
 	childOK   string
@@ -129,20 +136,8 @@ func gui(args []string) {
 	w.SetOnClosed(g.stopChild)
 
 	go func() {
-		n := 0
-		for range time.Tick(250 * time.Millisecond) {
-			n++
-			// Longer windows change slowly and cost more to query, so refresh them less often.
-			every := 1
-			switch {
-			case g.window >= time.Hour:
-				every = 12
-			case g.window >= 5*time.Minute:
-				every = 4
-			}
-			if n%every == 0 {
-				g.refresh()
-			}
+		for range time.Tick(50 * time.Millisecond) {
+			g.maybeRefresh()
 		}
 	}()
 	w.ShowAndRun()
@@ -150,10 +145,10 @@ func gui(args []string) {
 
 func (g *guiApp) build() fyne.CanvasObject {
 	g.hv = &hover{update: func() {
-		g.current.Refresh()
-		g.voltage.Refresh()
-		g.dlines.Refresh()
-		g.bus.Refresh()
+		g.current.hoverRefresh()
+		g.voltage.hoverRefresh()
+		g.dlines.hoverRefresh()
+		g.bus.hoverRefresh()
 	}}
 	g.cV = newCard("VOLTAGE", "V", true)
 	g.cMA = newCard("CURRENT", "mA", true)
@@ -229,7 +224,7 @@ func (g *guiApp) markWindow() {
 func (g *guiApp) setWindow(d time.Duration) {
 	g.window = d
 	g.markWindow()
-	go g.refresh()
+	g.force.Store(true)
 }
 
 func (g *guiApp) togglePause() {
@@ -241,9 +236,44 @@ func (g *guiApp) togglePause() {
 	} else {
 		g.pauseBtn.SetText("Pause")
 		g.pauseBtn.Importance = widget.MediumImportance
-		go g.refresh()
+		g.force.Store(true)
 	}
 	g.pauseBtn.Refresh()
+}
+
+// refreshInterval is the shortest time between two refreshes. The plot moves one pixel in about win/1100,
+// so a longer window needs fewer refreshes. A refresh also never takes more than a quarter of the time.
+func refreshInterval(win, lastCost time.Duration) time.Duration {
+	iv := win / 1100
+	iv = min(max(iv, 100*time.Millisecond), 3*time.Second)
+	if c := 4 * lastCost; c > iv {
+		iv = c
+	}
+	return iv
+}
+
+// maybeRefresh runs every 50 ms. Looking for a new reading costs almost nothing, so it refreshes the window
+// when there is new data and the interval has passed. With no new data it still refreshes once each second,
+// so the time axis moves and a missing meter shows.
+func (g *guiApp) maybeRefresh() {
+	if !g.refreshMu.TryLock() {
+		return
+	}
+	defer g.refreshMu.Unlock()
+	since := time.Since(g.lastFull)
+	if since < refreshInterval(g.window, g.lastCost) && !g.force.Load() {
+		return
+	}
+	l := queryLatest(g.db)
+	if !g.force.Load() && l.T.Equal(g.lastSample) && since < time.Second {
+		return
+	}
+	g.force.Store(false)
+	start := time.Now()
+	g.refresh()
+	g.lastSample = l.T
+	g.lastCost = time.Since(start)
+	g.lastFull = time.Now()
 }
 
 // refresh reads the database and updates every widget. While paused the live read-outs still move,
@@ -290,7 +320,7 @@ func (g *guiApp) refresh() {
 		}
 	}
 
-	fyne.Do(func() {
+	fyne.DoAndWait(func() {
 		g.showStatus(l, running, hbAlive, hbState)
 		g.showSource(srcTr, srcDev, hz, running)
 		switch {

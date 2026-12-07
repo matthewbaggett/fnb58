@@ -46,9 +46,13 @@ func (r *recorder) feed(t int64, ma float64) {
 	}
 }
 
-// flushIfDue writes the batch every 3 seconds.
+// flushEvery is how often the recorder writes a batch. A short interval lets a window show data as it arrives.
+// A small transaction costs little, because the database runs in WAL mode with synchronous off.
+const flushEvery = 250 * time.Millisecond
+
+// flushIfDue writes the batch every flushEvery.
 func (r *recorder) flushIfDue() {
-	if time.Since(r.lastFlush) > 3*time.Second {
+	if time.Since(r.lastFlush) >= flushEvery {
 		r.flush()
 	}
 }
