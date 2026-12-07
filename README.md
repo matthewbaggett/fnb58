@@ -197,6 +197,18 @@ fnb58 query -feed rail-3v3 -last 5m -bucket 1s -csv -
 
 A program that doesn't want to run `fnb58` can write to the table itself. The table is `ext(t_us INTEGER, feed TEXT, v REAL, ma REAL)`. Create it with `CREATE TABLE IF NOT EXISTS`, and insert with times in microseconds since the Unix epoch.
 
+## Tray icon
+
+On a desktop, `fnb58 daemon` puts an icon in the system tray. The colour of the badge shows the state of the recorder: teal when it gets data, amber while it waits for the meter, red after an error. The menu shows the transport, the device, and the rate. **Open window** starts `fnb58 gui` on the same database. **Quit** stops the daemon.
+
+| Flag | Meaning |
+|---|---|
+| `-tray auto` | The default. Show the icon on macOS and Windows, and on Linux when a display exists |
+| `-tray on` | Always show the icon |
+| `-tray off` | Never show the icon. Use it for a plain background process |
+
+A daemon on a server, or in a login over ssh, has no display, so `auto` shows no icon there. If launchd starts the daemon with `KeepAlive`, it starts again after Quit. Stop it with `launchctl bootout` instead.
+
 ## D+ and D-, and bus activity
 
 The meter reports the voltage on the two USB data lines. It does not show packets. The meter samples 100 times each second, and USB signals are millions of times faster. The window can show the state of the bus, not its content:
