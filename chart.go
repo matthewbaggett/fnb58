@@ -158,6 +158,7 @@ type plotLayer struct {
 	s      series
 	data   []GBucket
 	maxGap float64
+	dots   bool // mark each reading with a dot, for a feed that has few readings
 }
 
 // plotData is the geometry and the series of one paint, in points. The raster reads it when it paints.
@@ -229,6 +230,14 @@ func (r *chartRenderer) paint(w, h int) image.Image {
 			}
 			run = append(run, [2]float64{x * sc, p.y(l.s.avg(b)) * sc})
 			prevT = b.T
+			if l.dots { // a run of one reading draws no line, so each reading gets a dot
+				r := 3.2 * sc
+				cx, cy := x*sc, p.y(l.s.avg(b))*sc
+				for dy := -r; dy <= r; dy++ {
+					half := math.Sqrt(r*r - dy*dy)
+					fill(image.Rect(int(cx-half), int(cy+dy), int(cx+half)+1, int(cy+dy)+1), l.s.color)
+				}
+			}
 		}
 		flush()
 	}
@@ -425,13 +434,13 @@ func (r *chartRenderer) build() {
 			text("no data", (x0+x1)/2, py1-12, colWarn, 11, fyne.TextAlignCenter)
 		}
 	}
-	pd.layers = append(pd.layers, plotLayer{c.s, c.data, meterGap})
+	pd.layers = append(pd.layers, plotLayer{c.s, c.data, meterGap, false})
 	if c.s2 != nil {
-		pd.layers = append(pd.layers, plotLayer{*c.s2, c.data2, meterGap})
+		pd.layers = append(pd.layers, plotLayer{*c.s2, c.data2, meterGap, false})
 	}
 	for _, ov := range c.overlays {
 		flat := series{avg: c.s.avg, lo: c.s.avg, hi: c.s.avg, color: ov.col}
-		pd.layers = append(pd.layers, plotLayer{flat, ov.data, math.Max(meterGap, 3*medianGap(ov.data))})
+		pd.layers = append(pd.layers, plotLayer{flat, ov.data, math.Max(meterGap, 3*medianGap(ov.data)), true})
 	}
 	r.plot = pd
 	if r.raster == nil {
