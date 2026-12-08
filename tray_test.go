@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -107,5 +109,22 @@ func TestTrayIcon(t *testing.T) {
 	}
 	if centres[0] == centres[1] || centres[1] == centres[2] || centres[0] == centres[2] {
 		t.Errorf("the three levels need three colours: %x", centres)
+	}
+}
+
+func TestWindowToggle(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "fake-gui.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &windowToggle{exe: script, dbPath: "x.db"}
+	running := func() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.cmd != nil }
+	w.toggle()
+	if !running() {
+		t.Fatal("the first click did not start the window")
+	}
+	w.toggle()
+	if running() {
+		t.Fatal("the second click did not stop the window")
 	}
 }

@@ -192,6 +192,26 @@ fnb58 query -feed rail-3v3 -last 5m -bucket 1s -csv -
 - A line with no time gets the time it arrives. A time can be in seconds, milliseconds, microseconds, or nanoseconds. `-t-unit auto` picks from the size of the number.
 - `-offset` adds its value to every time. Use it for a clock that runs early or late, for example `-offset -150ms`.
 - The stream skips a blank line, a `#` comment, and a CSV header. It skips a bad line with a warning, and goes on.
+
+### Numbers and gauges
+
+A feed is a line on the charts by default. A feed can show as a number on a card, or as a gauge with named stages. Use `-kind` to say which. The window reads it from the database, so the program that injects the feed decides.
+
+```bash
+# a number on a card, for example the uptime in seconds
+fnb58 inject -feed uptime -kind number -unit s
+fnb58 inject -feed uptime -value 30
+
+# a gauge: the stages and their names, from low to high
+fnb58 inject -feed stage -stages 0=off,1=boot,2=link,3=run,4=ready
+fnb58 inject -feed stage -value 3
+```
+
+- `-value` is the same as `-ma`. A number or a gauge shows the newest value of the feed.
+- The gauge lights the segments up to the stage that has the highest value at or below the reading. The label of that stage is in large type over the bar.
+- A feed that stays quiet for 30 seconds fades, and its card shows how long ago the last reading came.
+- A call with `-kind`, `-unit`, or `-stages` and no reading saves how the feed shows, and stops. Add a file name or `-` to stream readings in the same call.
+- `fnb58 feeds` lists the kind of each feed.
 - The name `meter` is for the meter. A feed can't use it.
 - The window draws up to three feeds in the range. It draws a feed in the current graph when it has current readings, and in the voltage graph when it has voltage readings.
 
