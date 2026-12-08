@@ -13,15 +13,25 @@ func TestChooseBucket(t *testing.T) {
 		hz   float64
 		want time.Duration
 	}{
-		{time.Hour, 100, 4500 * time.Millisecond},         // wide window: the width decides
-		{10 * time.Second, 100, 12500 * time.Microsecond}, // USB: 800 buckets
-		{10 * time.Second, 10, 100 * time.Millisecond},    // Bluetooth: one reading for each bucket
-		{time.Second, 100, 10 * time.Millisecond},         // never below 10 ms
-		{10 * time.Second, 0, 12500 * time.Microsecond},   // rate unknown
+		{time.Hour, 100, 5 * time.Second},              // wide window: the width decides, rounded up to a step
+		{10 * time.Second, 100, 20 * time.Millisecond}, // USB: at most 800 buckets
+		{10 * time.Second, 10, 100 * time.Millisecond}, // Bluetooth: one reading for each bucket
+		{time.Second, 100, 10 * time.Millisecond},      // never below 10 ms
+		{10 * time.Second, 0, 20 * time.Millisecond},   // rate unknown
 	}
 	for _, c := range cases {
 		if got := chooseBucket(c.win, c.hz); got != c.want {
 			t.Errorf("chooseBucket(%v, %v) = %v, want %v", c.win, c.hz, got, c.want)
+		}
+	}
+}
+
+// A rate that moves a little must not move the bucket grid. The line would change on every draw.
+func TestChooseBucketIsStable(t *testing.T) {
+	want := chooseBucket(time.Minute, 10)
+	for _, hz := range []float64{9.6, 9.8, 10, 10.2, 10.4} {
+		if got := chooseBucket(time.Minute, hz); got != want {
+			t.Errorf("chooseBucket(1m, %v) = %v, want %v", hz, got, want)
 		}
 	}
 }

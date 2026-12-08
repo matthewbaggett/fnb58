@@ -266,12 +266,42 @@ func inject(args []string) {
 	at := fs.String("at", "", "one reading: time (default now): HH:MM[:SS], RFC3339 or unix seconds")
 	flushEvery := fs.Duration("flush", 500*time.Millisecond, "write a batch at least this often")
 	quiet := fs.Bool("q", false, "no summary")
+	kind := fs.String("kind", "", "how the window shows the feed: line (default), number (a card) or gauge (named stages)")
+	showUnit := fs.String("unit", "", "unit of a number feed, for example s")
+	stages := fs.String("stages", "", "stages of a gauge: 0=off,1=boot,2=run. A name with no number takes its place in the list")
+	value := fs.Float64("value", math.NaN(), "one reading of a number or gauge feed (the same as -ma)")
 	_ = fs.Parse(args) // the flag set exits on an error
 	must(validFeedName(*feed))
 	db, err := openDB(*dbp)
 	must(err)
 	_, err = db.Exec(extSchema)
 	must(err)
+	if !math.IsNaN(*value) {
+		if !math.IsNaN(*ma) {
+			must(errors.New("use -value or -ma, not both"))
+		}
+		*ma = *value
+	}
+	describing := *kind != "" || *stages != "" || *showUnit != ""
+	if describing {
+		k := *kind
+		if k == "" && *stages != "" {
+			k = kindGauge
+		}
+		if k == "" {
+			k = kindNumber
+		}
+		must(validKind(k))
+		st, err := parseStages(*stages)
+		must(err)
+		if k == kindGauge && len(st) == 0 {
+			must(errors.New("a gauge needs -stages, for example -stages 0=off,1=boot,2=run"))
+		}
+		must(saveFeedMeta(db, FeedMeta{Feed: *feed, Kind: k, Unit: *showUnit, Stages: st}))
+		if math.IsNaN(*v) && math.IsNaN(*ma) && fs.NArg() == 0 {
+			return // only describing the feed. To describe it and stream, name a file or give -
+		}
+	}
 
 	if !math.IsNaN(*v) || !math.IsNaN(*ma) {
 		s := extSample{T: time.Now().UnixMicro()}
@@ -350,8 +380,13 @@ func feeds(args []string) {
 		must(json.NewEncoder(os.Stdout).Encode(list))
 		return
 	}
+	meta := queryFeedMeta(db)
 	for _, f := range list {
-		fmt.Printf("%-24s %8d readings  %s to %s  %.1f Hz\n", f.Name, f.Samples, f.First, f.Last, f.Hz)
+		kind := kindLine
+		if m, ok := meta[f.Name]; ok {
+			kind = m.Kind
+		}
+		fmt.Printf("%-24s %-6s %8d readings  %s to %s  %.1f Hz\n", f.Name, kind, f.Samples, f.First, f.Last, f.Hz)
 	}
 }
 

@@ -88,6 +88,7 @@ type guiApp struct {
 
 	cV, cMA, cW, cAh, cWh, cDP, cDN, cT, cMin, cAvg, cMax *card
 	current, voltage, dlines, bus                         *chart
+	feeds                                                 *feedRow
 	status, src                                           *canvas.Text
 	transportSel                                          *widget.Select
 	dot                                                   *canvas.Circle
@@ -150,6 +151,7 @@ func (g *guiApp) build() fyne.CanvasObject {
 		g.dlines.hoverRefresh()
 		g.bus.hoverRefresh()
 	}}
+	g.feeds = newFeedRow()
 	g.cV = newCard("VOLTAGE", "V", true)
 	g.cMA = newCard("CURRENT", "mA", true)
 	g.cW = newCard("POWER", "W", true)
@@ -207,7 +209,7 @@ func (g *guiApp) build() fyne.CanvasObject {
 	charts := container.NewVSplit(g.current, lower)
 	charts.Offset = 0.42
 	return container.NewPadded(container.NewBorder(
-		container.NewVBox(bar, top, mid), nil, nil, nil, charts))
+		container.NewVBox(bar, top, mid, g.feeds.box), nil, nil, nil, charts))
 }
 
 func (g *guiApp) markWindow() {
@@ -302,25 +304,48 @@ func (g *guiApp) refresh() {
 	var evs []Event
 	var ovCur, ovV []overlay
 	var err error
-	if !paused || g.last.data == nil || g.last.to != float64(end.UnixMicro())/1e6 || g.last.bucket != bucket.Seconds() {
-		data, err = queryGUI(g.db, from, end, bucket)
+	// The charts cut the data on a fixed grid, and the time axis follows the same grid. A point then sits at
+	// the same place on every draw, until it moves by whole buckets.
+	bu := bucket.Microseconds()
+	qend := time.UnixMicro(end.UnixMicro() / bu * bu)
+	qfrom := time.UnixMicro(from.UnixMicro()/bu*bu + bu)
+	meta := queryFeedMeta(g.db)
+	shown := shownFeeds(meta)
+	values := map[string]feedValue{}
+	for _, m := range shown {
+		values[m.Feed] = queryFeedValue(g.db, m.Feed)
+	}
+	if !paused || g.last.data == nil || g.last.to != float64(qend.UnixMicro())/1e6 || g.last.bucket != bucket.Seconds() {
+		// The newest bucket is only part full and changes on every draw, so the queries stop at the last full one.
+		data, err = queryGUI(g.db, qfrom, qend, bucket)
 		if err != nil {
 			return
 		}
 		evs = queryEventsSafe(g.db, from, end)
-		dp, dn, _ = queryAux(g.db, from, end, bucket)
-		act, resets, _ = queryBus(g.db, from, end, bucket)
-		for i, name := range extFeedNames(g.db, from, end, len(overlayColors)) {
-			if d, _ := extBuckets(g.db, name, "ma", from, end, bucket); len(d) > 0 {
+		dp, dn, _ = queryAux(g.db, qfrom, qend, bucket)
+		act, resets, _ = queryBus(g.db, qfrom, qend, bucket)
+		var lines []string // the feeds that draw as lines. A number or a gauge has its own place
+		for _, name := range extFeedNames(g.db, from, end, 64) {
+			if m, ok := meta[name]; !ok || m.Kind == kindLine || m.Kind == "" {
+				lines = append(lines, name)
+			}
+		}
+		if len(lines) > len(overlayColors) {
+			lines = lines[:len(overlayColors)]
+		}
+		for i, name := range lines {
+			if d, _ := extBuckets(g.db, name, "ma", qfrom, qend, bucket); len(d) > 0 {
 				ovCur = append(ovCur, overlay{name, overlayColors[i], d})
 			}
-			if d, _ := extBuckets(g.db, name, "v", from, end, bucket); len(d) > 0 {
+			if d, _ := extBuckets(g.db, name, "v", qfrom, qend, bucket); len(d) > 0 {
 				ovV = append(ovV, overlay{name, overlayColors[i], d})
 			}
 		}
 	}
 
 	fyne.DoAndWait(func() {
+		g.feeds.rebuild(shown)
+		g.feeds.show(values, time.Now())
 		g.showStatus(l, running, hbAlive, hbState)
 		g.showSource(srcTr, srcDev, hz, running)
 		switch {
@@ -346,7 +371,7 @@ func (g *guiApp) refresh() {
 			return
 		}
 		g.last.data, g.last.bucket = data, bucket.Seconds()
-		g.last.from, g.last.to, g.last.events = float64(from.UnixMicro())/1e6, float64(end.UnixMicro())/1e6, evs
+		g.last.from, g.last.to, g.last.events = float64(qfrom.UnixMicro())/1e6, float64(qend.UnixMicro())/1e6, evs
 		g.stats(data, bucket.Seconds(), win)
 		g.current.overlays, g.voltage.overlays = ovCur, ovV
 		g.current.set(data, bucket.Seconds(), g.last.from, g.last.to, evs)

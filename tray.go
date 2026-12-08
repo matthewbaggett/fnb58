@@ -12,11 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/systray"
 )
 
 // A daemon on a desktop shows an icon in the system tray. The icon colour tells the state of the recorder, and
@@ -158,14 +160,8 @@ func runWithTray(db *sql.DB, dbPath, transport string, loop func()) {
 	status := fyne.NewMenuItem("Starting", nil)
 	status.Disabled = true
 	exe, _ := os.Executable()
-	open := fyne.NewMenuItem("Open window", func() {
-		cmd := exec.Command(exe, "gui", "-db", dbPath)
-		if err := cmd.Start(); err != nil {
-			fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "tray: could not open the window:", err)
-			return
-		}
-		go func() { _ = cmd.Wait() }()
-	})
+	win := &windowToggle{exe: exe, dbPath: dbPath}
+	open := fyne.NewMenuItem("Open window", func() { win.open() })
 	quit := fyne.NewMenuItem("Quit", func() { a.Quit() })
 	menu := fyne.NewMenu("fnb58", status, fyne.NewMenuItemSeparator(), open, quit)
 
@@ -175,6 +171,7 @@ func runWithTray(db *sql.DB, dbPath, transport string, loop func()) {
 	}
 	desk.SetSystemTrayMenu(menu)
 	desk.SetSystemTrayIcon(icons[levelWait])
+	systray.SetOnTapped(win.toggle) // a click on the icon shows or hides the window. A right click still shows the menu
 
 	go func() {
 		last := ""
@@ -198,4 +195,52 @@ func runWithTray(db *sql.DB, dbPath, transport string, loop func()) {
 		}
 	}()
 	a.Run()
+}
+
+// windowToggle starts the window as a child process and stops it again, so a click on the icon can show or
+// hide the window.
+type windowToggle struct {
+	exe, dbPath string
+	mu          sync.Mutex
+	cmd         *exec.Cmd
+}
+
+// open starts the window when none runs.
+func (w *windowToggle) open() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.start()
+}
+
+// toggle stops the window when it runs, and starts it when it doesn't.
+func (w *windowToggle) toggle() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cmd != nil {
+		_ = w.cmd.Process.Kill()
+		w.cmd = nil
+		return
+	}
+	w.start()
+}
+
+// start runs the window. The caller holds the lock.
+func (w *windowToggle) start() {
+	if w.cmd != nil {
+		return
+	}
+	cmd := exec.Command(w.exe, "gui", "-db", w.dbPath)
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().Format("15:04:05"), "tray: could not open the window:", err)
+		return
+	}
+	w.cmd = cmd
+	go func() {
+		_ = cmd.Wait()
+		w.mu.Lock()
+		if w.cmd == cmd { // the user closed the window, so the next click opens one
+			w.cmd = nil
+		}
+		w.mu.Unlock()
+	}()
 }

@@ -72,10 +72,27 @@ func chooseBucket(win time.Duration, hz float64) time.Duration {
 			b = iv
 		}
 	}
-	if b < 10*time.Millisecond {
-		b = 10 * time.Millisecond
+	return niceBucket(b)
+}
+
+// bucketSteps are the bucket sizes the chart can use. The measured rate moves a little on every refresh. A
+// bucket that follows it exactly would cut the data on a new grid each time, and the line would change on
+// every draw. A fixed set of sizes keeps the grid the same between draws.
+var bucketSteps = []time.Duration{
+	10 * time.Millisecond, 20 * time.Millisecond, 25 * time.Millisecond, 50 * time.Millisecond,
+	100 * time.Millisecond, 200 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond,
+	time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 15 * time.Second, 30 * time.Second,
+	time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute, time.Hour,
+}
+
+// niceBucket gives the smallest step that's at least b, with 5% of room for a rate that reads a little fast.
+func niceBucket(b time.Duration) time.Duration {
+	for _, s := range bucketSteps {
+		if float64(s) >= float64(b)*0.95 {
+			return s
+		}
 	}
-	return b
+	return bucketSteps[len(bucketSteps)-1]
 }
 
 // daemonCmd is a command that starts a recorder.
