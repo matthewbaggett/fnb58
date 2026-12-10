@@ -1,18 +1,17 @@
 # Release pipeline. A tag named v* builds archives and publishes a Gitea release.
 #
-# The binary needs cgo (hidapi, Fyne/OpenGL), so each target builds natively on a runner of its own OS.
-# Runner labels that this file needs:
+# The binary needs cgo (hidapi, Fyne/OpenGL). Linux amd64 builds natively on ubuntu-latest.
+# Linux arm64 and Windows amd64 cross-build on the same ubuntu-latest runner:
 #
-#   ubuntu-latest   linux/amd64        enabled
-#   linux-arm64     linux/arm64        DISABLED: needs a native arm64 Linux runner with the same libraries
-#   macos-arm64     darwin/arm64       DISABLED: needs a macOS runner on Apple silicon
-#   macos-amd64     darwin/amd64       DISABLED: needs a macOS runner on Intel (or Apple silicon with Rosetta
-#                                      and GOARCH=amd64; macOS cross-builds with cgo need the Xcode SDK)
-#   windows         windows/amd64      DISABLED: needs a Windows runner with Git Bash and MinGW-w64 gcc
+#   linux/amd64     native
+#   linux/arm64     gcc-aarch64-linux-gnu, with the arm64 OpenGL, X11, udev and Wayland libraries (multiarch)
+#   windows/amd64   MinGW-w64 gcc (Fyne needs no OpenGL headers on Windows)
+#   darwin/arm64    DISABLED: needs a macOS runner on Apple silicon
+#   darwin/amd64    DISABLED: needs a macOS runner on Intel (or Apple silicon with GOARCH=amd64)
 #
-# A disabled job holds `if: false`. Remove that line when a runner with the label exists.
-# No cross-compile toolchain is used: Fyne cgo cross-builds need an OpenGL and X11 sysroot for each
-# target, and fyne-cross runs docker volume mounts that fail inside a job container on this forge.
+# macOS cannot cross-build from Linux: cgo needs the Xcode SDK, and its licence forbids use on other
+# hardware. A disabled job holds `if: false`. Remove that line when a runner with the label exists.
+# The tests run only on linux/amd64. The cross-built archives are not run in CI.
 name: Release
 
 on:
@@ -51,20 +50,38 @@ jobs:
           path: dist/*
 
   linux-arm64:
-    if: false # no native arm64 Linux runner. See the header.
-    runs-on: linux-arm64
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install build libraries
+          cache: true
+      - name: Install cross toolchain and arm64 libraries
         run: |
           set -euo pipefail
           SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+          . /etc/os-release
+          $SUDO dpkg --add-architecture arm64
+          # Keep the existing sources on amd64. Add arm64 from the ports mirror.
+          for f in /etc/apt/sources.list.d/*.sources; do
+            [ -e "$f" ] && $SUDO sed -i '/^Architectures:/d; s/^Types: deb$/Types: deb\nArchitectures: amd64/' "$f"
+          done
+          if [ -f /etc/apt/sources.list ]; then
+            $SUDO sed -i -E 's/^deb (\[[^]]*\] )?/deb [arch=amd64] /' /etc/apt/sources.list
+          fi
+          printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: %s %s-updates %s-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | $SUDO tee /etc/apt/sources.list.d/arm64.sources >/dev/null
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends gcc pkg-config libgl1-mesa-dev xorg-dev libudev-dev libwayland-dev libxkbcommon-dev wayland-protocols
-      - run: ./scripts/package.sh linux arm64 "${GITHUB_REF_NAME}"
+          $SUDO apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu pkg-config libc6-dev:arm64 \
+            libgl1-mesa-dev:arm64 libx11-dev:arm64 libxrandr-dev:arm64 libxinerama-dev:arm64 libxcursor-dev:arm64 \
+            libxi-dev:arm64 libxxf86vm-dev:arm64 libudev-dev:arm64 libwayland-dev:arm64 libxkbcommon-dev:arm64 \
+            wayland-protocols
+      - name: Package
+        env:
+          CC: aarch64-linux-gnu-gcc
+          PKG_CONFIG_LIBDIR: /usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+        run: ./scripts/package.sh linux arm64 "${GITHUB_REF_NAME}"
       - uses: actions/upload-artifact@v3
         with:
           name: dist-linux-arm64
@@ -99,18 +116,23 @@ jobs:
           path: dist/*
 
   windows-amd64:
-    if: false # no Windows runner. See the header.
-    runs-on: windows
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # MinGW-w64 gcc must be on PATH (for example from MSYS2: pacman -S mingw-w64-x86_64-gcc).
-      - run: ./scripts/package.sh windows amd64 "${GITHUB_REF_NAME}"
+          cache: true
+      - name: Install MinGW-w64 and zip
+        run: |
+          set -euo pipefail
+          SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 zip
+      - name: Package
+        env:
+          CC: x86_64-w64-mingw32-gcc
+        run: ./scripts/package.sh windows amd64 "${GITHUB_REF_NAME}"
       - uses: actions/upload-artifact@v3
         with:
           name: dist-windows-amd64
