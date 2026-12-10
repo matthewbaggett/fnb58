@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build one release archive on the machine that runs it (cgo needs a native toolchain).
+# Build one release archive with cgo. Native, or cross: set CC (and PKG_CONFIG_LIBDIR for Linux arm64) before the call.
 # Usage: scripts/package.sh <goos> <goarch> <version>   (writes dist/fnb58_<version>_<goos>_<goarch>.*)
 set -euo pipefail
 os="$1"; arch="$2"; ver="$3"
