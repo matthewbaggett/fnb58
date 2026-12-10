@@ -27,6 +27,8 @@ env:
 
 jobs:
   linux-amd64:
+    # Forgejo only. The GitHub mirror also receives the tag, but this pipeline uses the Forgejo API.
+    if: github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
