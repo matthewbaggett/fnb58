@@ -1,0 +1,62 @@
+# Publishes the site folder to GitHub Pages. It runs on the GitHub mirror only.
+#
+# The primary repository is on Forgejo at git.grey.ooo. A push mirror copies it to GitHub, and this
+# workflow runs there. On Forgejo the job is skipped, because Forgejo has no Pages service.
+#
+# One-time setup on GitHub: Settings, Pages, Source = "GitHub Actions".
+#
+# The site uses relative links only (style.css, img/...), so it works at both
+# https://<user>.github.io/fnb58/ and at the root of a custom domain.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - .github/workflows/pages.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the site before it ships
+        run: |
+          set -euo pipefail
+          test -f site/index.html
+          # Every local src and href in the page must point at a file that exists.
+          fail=0
+          for ref in $(grep -oE '(src|href)="[^"#:]+"' site/index.html | sed -E 's/^(src|href)="//; s/"$//'); do
+            if [ ! -e "site/${ref}" ]; then echo "missing: site/${ref}"; fail=1; fi
+          done
+          # A root-relative link breaks under /<repo>/.
+          if grep -nE '(src|href)="/[^/]' site/index.html site/style.css; then fail=1; fi
+          exit "${fail}"
+
+      - name: Add .nojekyll
+        run: touch site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

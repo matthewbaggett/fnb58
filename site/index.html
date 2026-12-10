@@ -3,130 +3,109 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fnb58: see every milliamp</title>
-<meta name="description" content="One small program for the FNIRSI FNB58 USB power meter. It records every sample, finds power events, and draws a live dark dashboard.">
-<meta name="theme-color" content="#0b0d12">
+<title>fnb58: a recorder for the FNIRSI FNB58</title>
+<meta name="description" content="A program that records the FNIRSI FNB58 USB power meter to SQLite, finds power events, and shows a live graph window.">
+<meta name="theme-color" content="#0e1015">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d12'/%3E%3Cpath d='M4 20h6l3-10 5 14 3-9 2 5h5' fill='none' stroke='%233dd6c6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap">
+<main>
 
-  <nav class="nav">
-    <span class="brand"><i></i>fnb58</span>
-    <span>
-      <a class="link" href="#features">Features</a>
-      <a class="link" href="#views">Screens</a>
-      <a class="link" href="#cli">Command line</a>
-      <a class="link" href="#install">Install</a>
-      <a class="link" href="https://git.grey.ooo/packages/fnb58">Source</a>
-    </span>
-  </nav>
+<header>
+  <b>fnb58</b>
+  <nav><a href="#screens">Screens</a><a href="#feeds">Extra feeds</a><a href="#cli">Command line</a><a href="#install">Install</a><a href="https://git.grey.ooo/packages/fnb58">Source</a></nav>
+</header>
 
-  <header class="hero">
-    <span class="eyebrow">FNIRSI FNB58 power meter</span>
-    <h1>See every <em>milliamp.</em></h1>
-    <p class="lead">One small program records your USB power meter at 100 samples each second, finds the moments the load changes, and shows it all in a live dark dashboard.</p>
-    <div class="cta">
-      <a class="btn primary" href="#install">Install fnb58</a>
-      <a class="btn" href="https://git.grey.ooo/packages/fnb58">View the source</a>
-    </div>
-    <div class="shot"><img src="img/overview.png" alt="The fnb58 window. Big readouts for volts, milliamps and watts sit above a current graph and a voltage graph." width="1700" height="1285"></div>
-  </header>
+<h1>Record and graph a FNIRSI FNB58 USB power meter.</h1>
+<p>fnb58 is one Go program. It reads the meter over USB or Bluetooth, writes every sample (100 a second over USB) to a SQLite file, latches power events, and shows the data in a live window. Scripts can query the file or wait for an event.</p>
 
-  <section id="features">
-    <h2>Built for people who watch a board boot.</h2>
-    <p class="sub">The meter shows a number. fnb58 keeps all of them, so you can answer what happened at 19:54, not only what is happening now.</p>
-    <div class="grid">
-      <div class="card"><div class="ic">01</div><h3>Records everything</h3><p>The daemon writes every sample to SQLite. It keeps running when the window is closed, and the file is yours to query.</p></div>
-      <div class="card"><div class="ic">02</div><h3>Finds events for you</h3><p>Power on, power off, and load steps latch as events. Scripts can wait for one, so a test never has to guess.</p></div>
-      <div class="card"><div class="ic">03</div><h3>One binary</h3><p>Recorder, query tool and window are the same file. No driver on macOS. Linux needs one udev rule.</p></div>
-      <div class="card"><div class="ic">04</div><h3>Live while it records</h3><p>The window reads the database, so it runs next to the daemon. Pick 10 seconds, 1 minute, 5 minutes or 1 hour.</p></div>
-      <div class="card"><div class="ic">05</div><h3>The whole picture</h3><p>Volts, milliamps, watts, charge, energy and temperature, with the minimum, average and maximum current.</p></div>
-      <div class="card"><div class="ic">06</div><h3>Watches the data lines</h3><p>D+ and D− get their own graph, with a bus activity strip and a marker at each USB reset. It shows the state of the bus, not the packets.</p></div>
-    </div>
-  </section>
+<figure>
+  <img src="img/overview.png" alt="The fnb58 window: readouts for voltage, current and power, then graphs of current, voltage, D+ and D-, and bus activity." width="1180" height="1142">
+  <figcaption>The window, one minute of data. The two cards under the readouts are injected feeds.</figcaption>
+</figure>
 
-  <section id="views">
-    <h2>One window. Four time scales.</h2>
-    <p class="sub">The same dashboard, from the shape of a single pulse to a whole hour of work. Hover a graph to read the exact value.</p>
-    <div class="gallery">
-      <figure>
-        <div class="shot"><img src="img/burst.png" alt="A ten second window that shows a current pulse once each second, with D+, D− and bus activity below." loading="lazy"></div>
-        <figcaption><b>10 seconds.</b> Each pulse of the load, with the matching dip in voltage from the cable.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/events.png" alt="A twenty five minute window with event markers for off, on, step up and two marks." loading="lazy"></div>
-        <figcaption><b>Events on the graph.</b> A board turns off and on, a benchmark starts, and each change has a labelled line. Orange USB reset markers show on the bus strip.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/hour.png" alt="A one hour window with a load that steps up to nearly one amp and back." loading="lazy"></div>
-        <figcaption><b>1 hour.</b> The charge and energy cards add up the visible range: here 504 mAh and 2.48 Wh.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/stopped.png" alt="The window when no data arrives. A Start recording button appears." loading="lazy"></div>
-        <figcaption><b>No daemon yet?</b> One click starts the recorder as a child process.</figcaption>
-      </figure>
-    </div>
-  </section>
+<ul>
+  <li>The daemon keeps recording when the window is closed. The window reads the database, so it runs beside the daemon.</li>
+  <li>Power on, power off and load steps are stored as events. <code>fnb58 wait</code> blocks until one happens.</li>
+  <li>Charge, energy, temperature, and minimum, average and maximum current are shown for the visible range.</li>
+  <li>D+ and D- have their own graph, with a bus activity strip and a marker at each USB reset. It shows the state of the bus, not the packets.</li>
+</ul>
 
-  <section id="cli">
-    <h2>Scriptable from the first minute.</h2>
-    <p class="sub">Six modes, one binary. The command line is stable, so a test script can lean on it.</p>
-    <div class="modes">
-      <div class="term">
-        <div class="bar"><span></span><span></span><span></span></div>
-<pre><span class="c"># record forever</span>
-<span class="p">$</span> fnb58 daemon
+<h2 id="screens">Screens</h2>
+<div class="pair">
+  <figure>
+    <img src="img/burst.png" alt="A ten second window with a current pulse once each second." loading="lazy">
+    <figcaption><b>10 seconds.</b> Each pulse of the load, and the dip in voltage it causes.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/hour.png" alt="A one hour window with the load stepping up to nearly one amp and back." loading="lazy">
+    <figcaption><b>1 hour.</b> Charge and energy add up the visible range: 502 mAh and 2.47 Wh here.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/events.png" alt="A 25 minute window with labelled event lines and USB reset markers." loading="lazy">
+    <figcaption><b>Events.</b> Off, on and step changes get a labelled line. <code>fnb58 mark</code> adds a note.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/stopped.png" alt="The window with no data: cards read no signal, the gap is shaded, and a Start recording button shows." loading="lazy">
+    <figcaption><b>No data.</b> The cards read no signal and the gap is shaded. Start recording runs the daemon.</figcaption>
+  </figure>
+</div>
+<p class="muted">The data in these screenshots is made up. <code>go run scripts/gen-demo.go</code> makes the same database.</p>
 
-<span class="c"># what did the last 5 minutes cost?</span>
-<span class="p">$</span> fnb58 query -last 5m
+<h2 id="feeds">Extra feeds</h2>
+<p>Another program can stream readings into the database with <code>fnb58 inject</code>. The window draws a feed over the meter, so you can compare two sources. A feed is a line, a number card, or a gauge with named stages.</p>
+<figure>
+  <img src="img/feeds.png" alt="Five minute window. A feed named rail-3v3 is drawn in blue over the meter. A stage gauge reads run and an uptime card reads 1890 seconds." loading="lazy">
+</figure>
+<pre><span class="c"># a line on the graphs</span>
+fnb58 inject -feed rail-3v3 -v 3.29 -ma 41.5
+my-sensor | fnb58 inject -feed rail-3v3
+
+<span class="c"># a number card, and a gauge with named stages</span>
+fnb58 inject -feed uptime -kind number -unit s
+fnb58 inject -feed stage -stages 0=off,1=boot,2=link,3=run,4=ready
+fnb58 inject -feed stage -value 3</pre>
+
+<h2 id="cli">Command line</h2>
+<table>
+  <tr><td>daemon</td><td>Record every sample to SQLite.</td></tr>
+  <tr><td>gui</td><td>The live window.</td></tr>
+  <tr><td>query</td><td>Summarise a range. Write JSON, CSV or an SVG chart.</td></tr>
+  <tr><td>events</td><td>List the latched events.</td></tr>
+  <tr><td>mark</td><td>Insert a marker event with a note.</td></tr>
+  <tr><td>wait</td><td>Block until a matching event. Exit 0 on a match, 1 on a time out.</td></tr>
+  <tr><td>inject</td><td>Stream readings from another source into a named feed.</td></tr>
+  <tr><td>feeds</td><td>List the feeds and how each one shows.</td></tr>
+  <tr><td>scan</td><td>List nearby Bluetooth devices. It only listens.</td></tr>
+</table>
+<pre><span class="c"># what did the last 5 minutes cost?</span>
+$ fnb58 query -last 5m
 19:56:14 to 19:57:14: 5791 samples,
   avg 207 mA, min 3, max 538, 4.99 V
 
-<span class="c"># mark an action, then wait for the board</span>
-<span class="p">$</span> fnb58 mark "pressed power"
-<span class="p">$</span> fnb58 wait -kind step_up -min-to 300 -timeout 2m
-19:56:55.8  step_up   140 -> 473 mA
+<span class="c"># mark an action, then wait for the board to react</span>
+$ fnb58 mark "pressed power"
+$ fnb58 wait -kind step_up -min-to 300 -timeout 2m
+19:56:55.8  step_up   140 -> 473 mA</pre>
 
-<span class="c"># draw it</span>
-<span class="p">$</span> fnb58 query -last 10m -svg last10.svg</pre>
-      </div>
-      <table>
-        <tr><th>Mode</th><th>What it does</th></tr>
-        <tr><td>daemon</td><td>Records every sample to SQLite.</td></tr>
-        <tr><td>query</td><td>Summary of a range. Writes JSON, CSV or an SVG chart.</td></tr>
-        <tr><td>events</td><td>Lists the latched power events.</td></tr>
-        <tr><td>mark</td><td>Inserts a marker event with a note.</td></tr>
-        <tr><td>wait</td><td>Blocks until a matching event. Exit 0 on a match, 1 on a time out.</td></tr>
-        <tr><td>gui</td><td>The live window. Reads the database, so it runs beside a daemon.</td></tr>
-      </table>
-    </div>
-  </section>
-
-  <section id="install">
-    <h2>Install in three steps.</h2>
-    <p class="sub">Pick the archive for your system from the releases page, or build from source.</p>
-    <div class="steps">
-      <div class="card"><h3>1. Get it</h3><p>Download the archive from the releases page and check it with <code>SHA256SUMS</code>.</p>
+<h2 id="install">Install</h2>
+<p>Download the archive for your system from the releases page and check it against <code>SHA256SUMS</code>.</p>
 <pre>tar xzf fnb58_*.tar.gz
-sudo cp fnb58_*/fnb58 /usr/local/bin/</pre></div>
-      <div class="card"><h3>2. Allow the meter</h3><p>macOS needs nothing. On Linux, copy one udev rule, then plug the meter in again.</p>
-<pre>sudo cp contrib/99-fnb58.rules \
-  /etc/udev/rules.d/
-sudo udevadm control --reload</pre></div>
-      <div class="card"><h3>3. Record and look</h3><p>Start the recorder in one terminal. Open the window in another.</p>
-<pre>fnb58 daemon -db power.db
-fnb58 gui -db power.db</pre></div>
-    </div>
-    <div class="note"><b>Build from source:</b> install Go 1.26 or later and a C compiler, then run <code>go build -o fnb58 .</code>. The build needs cgo, because Fyne draws with OpenGL and the meter library is <code>hidapi</code>. The screenshots on this page use a made-up board, not a real one. You can make the same data with <code>go run scripts/gen-demo.go</code>.</div>
-  </section>
+sudo cp fnb58_*/fnb58 /usr/local/bin/
 
-  <footer>
-    <span>fnb58 reads the FNIRSI FNB58 over USB HID. It is not made by or linked to FNIRSI.</span>
-    <span><a href="https://git.grey.ooo/packages/fnb58">Source</a> · <a href="https://git.grey.ooo/packages/fnb58#protocol-notes">Protocol notes</a></span>
-  </footer>
+<span class="c"># Linux only: let a normal user open the meter, then plug it in again</span>
+sudo cp contrib/99-fnb58.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger
 
-</div>
+fnb58 daemon -db power.db
+fnb58 gui -db power.db</pre>
+<p>macOS needs no driver. To build from source you need Go 1.26 or later and a C compiler, because Fyne draws with OpenGL and the USB library is <code>hidapi</code>. Then run <code>go build -o fnb58 .</code>.</p>
+
+<footer>
+  fnb58 is not made by or linked to FNIRSI. <a href="https://git.grey.ooo/packages/fnb58">Source</a>
+</footer>
+
+</main>
 </body>
 </html>

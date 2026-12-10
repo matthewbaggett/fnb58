@@ -27,8 +27,10 @@ The meter shows one number. `fnb58` keeps all of them. You can then ask what hap
 |---|---|
 | <img src="docs/images/burst.png" alt="A ten second window"> | <img src="docs/images/events.png" alt="A 25 minute window with event markers"> |
 | **10 seconds.** Each pulse of the load, with the matching dip in voltage from the cable. | **Events on the graph.** The board turns off and on, a benchmark starts, and every change has a labelled line. |
-| <img src="docs/images/hour.png" alt="A one hour window"> | <img src="docs/images/stopped.png" alt="The window when no data arrives"> |
-| **1 hour.** The charge and energy cards add up the visible range. | **No daemon yet?** One click starts the recorder as a child process. |
+| <img src="docs/images/hour.png" alt="A one hour window"> | <img src="docs/images/feeds.png" alt="A five minute window with an injected feed, a gauge, and a number"> |
+| **1 hour.** The charge and energy cards add up the visible range. | **Extra feeds.** `fnb58 inject` adds a line, a number card, or a gauge with named stages. |
+| <img src="docs/images/stopped.png" alt="The window when no data arrives"> | |
+| **No data yet?** The cards show no signal, the gap is shaded, and one click starts the recorder. | |
 
 The window shows:
 
@@ -41,7 +43,7 @@ The window shows:
 
 Move the pointer over a graph to read the exact value at that time. Event rows from the `events` table show as labelled vertical lines. Times use your local time zone.
 
-The screenshots use made-up data from `scripts/gen-demo.go`, not a real board.
+The screenshots use made-up data from `scripts/gen-demo.go` and `fnb58 inject`, not a real board.
 
 ## Install
 

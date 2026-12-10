@@ -30,7 +30,7 @@ queries them, finds power events, and shows a live window. See [README.md](READM
 - **Branches use the form `<type>/<short-description>`.** The types are `feature`, `fix`, `docs`,
   and `chore`. `scripts/lint-branch-name.sh` checks the name.
 - **Add no AI-attribution line to a commit message or a pull request.**
-- **The repository is on Forgejo at `git.grey.ooo`.** GitHub isn't used.
+- **The repository is on Forgejo at `git.grey.ooo`.** A push mirror copies it to GitHub, where `.github/workflows/pages.yaml` publishes `site/` to GitHub Pages. Push to Forgejo only, and never to the mirror. The release pipeline runs on Forgejo only.
 - This repository declares no working agreement mode, so it runs in ask-permission mode. Ask
   before a commit, a push, and a pull request.
 
