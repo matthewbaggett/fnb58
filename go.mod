@@ -6,7 +6,7 @@ require (
 	fyne.io/fyne/v2 v2.8.3
 	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4
 	github.com/sstallion/go-hid v0.15.0
-	golang.org/x/image v0.24.0
+	golang.org/x/image v0.41.0
 	modernc.org/sqlite v1.64.0
 	tinygo.org/x/bluetooth v0.17.0
 )
@@ -56,7 +56,7 @@ require (
 	golang.org/x/exp v0.0.0-20260727155853-b88d891fe743 // indirect
 	golang.org/x/net v0.35.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.22.0 // indirect
+	golang.org/x/text v0.37.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
